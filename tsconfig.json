@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/domain" },
+    { "path": "apps/api" },
+    { "path": "apps/cli" },
+    { "path": "apps/web" },
+    { "path": "apps/desktop" }
+  ]
+}

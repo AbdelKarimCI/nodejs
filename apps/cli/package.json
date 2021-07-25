@@ -1,0 +1,22 @@
+{
+  "name": "@billing/cli",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interface console Node.js pour manipuler le domaine de facturation.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "billing": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "node -r ts-node/register -r tsconfig-paths/register src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@billing/domain": "1.0.0",
+    "chalk": "4.1.1",
+    "commander": "7.2.0",
+    "ora": "5.4.1"
+  }
+}

@@ -1,0 +1,9 @@
+node_modules
+dist
+apps/*/dist
+apps/web/build
+apps/web/node_modules
+packages/*/dist
+*.log
+*.tsbuildinfo
+.DS_Store
