@@ -5,8 +5,15 @@ import url from "url";
 import {
   InMemoryDatabase,
   buildInvoiceDetail,
+  clientInputSchema,
+  clientUpdateSchema,
   demoSnapshot,
-  invoiceInputSchema
+  invoiceInputSchema,
+  invoiceLineInputSchema,
+  invoiceLineUpdateSchema,
+  invoiceUpdateSchema,
+  productInputSchema,
+  productUpdateSchema
 } from "@billing/domain";
 
 const db = new InMemoryDatabase(demoSnapshot);
@@ -69,6 +76,46 @@ app.on("window-all-closed", () => {
 
 ipcMain.handle("domain:snapshot", () => db.getSnapshot());
 
+ipcMain.handle("domain:clients:list", () => db.listClients());
+
+ipcMain.handle("domain:clients:create", (_event, payload) => {
+  const input = clientInputSchema.parse(payload);
+  return db.createClient(input);
+});
+
+ipcMain.handle(
+  "domain:clients:update",
+  (_event, args: { id: string; patch: unknown }) => {
+    const input = clientUpdateSchema.parse(args.patch);
+    return db.updateClient(args.id, input);
+  }
+);
+
+ipcMain.handle("domain:clients:delete", (_event, id: string) => {
+  db.deleteClient(id);
+});
+
+ipcMain.handle("domain:products:list", () => db.listProducts());
+
+ipcMain.handle("domain:products:create", (_event, payload) => {
+  const input = productInputSchema.parse(payload);
+  return db.createProduct(input);
+});
+
+ipcMain.handle(
+  "domain:products:update",
+  (_event, args: { id: string; patch: unknown }) => {
+    const input = productUpdateSchema.parse(args.patch);
+    return db.updateProduct(args.id, input);
+  }
+);
+
+ipcMain.handle("domain:products:delete", (_event, id: string) => {
+  db.deleteProduct(id);
+});
+
+ipcMain.handle("domain:tax:list", () => db.listTaxRates());
+
 ipcMain.handle("domain:invoice:create", (_event, payload) => {
   const input = invoiceInputSchema.parse(payload);
   return db.createInvoice(input);
@@ -84,3 +131,38 @@ ipcMain.handle("domain:invoice:list", () => {
     buildInvoiceDetail(invoice, snapshot)
   );
 });
+
+ipcMain.handle(
+  "domain:invoice:update",
+  (_event, args: { id: string; patch: unknown }) => {
+    const input = invoiceUpdateSchema.parse(args.patch);
+    return db.updateInvoice(args.id, input);
+  }
+);
+
+ipcMain.handle("domain:invoice:delete", (_event, id: string) => {
+  db.deleteInvoice(id);
+});
+
+ipcMain.handle(
+  "domain:invoice:line:add",
+  (_event, args: { id: string; payload: unknown }) => {
+    const input = invoiceLineInputSchema.parse(args.payload);
+    return db.addInvoiceLine(args.id, input);
+  }
+);
+
+ipcMain.handle(
+  "domain:invoice:line:update",
+  (_event, args: { id: string; lineId: string; patch: unknown }) => {
+    const input = invoiceLineUpdateSchema.parse(args.patch);
+    return db.updateInvoiceLine(args.id, args.lineId, input);
+  }
+);
+
+ipcMain.handle(
+  "domain:invoice:line:remove",
+  (_event, args: { id: string; lineId: string }) => {
+    return db.removeInvoiceLine(args.id, args.lineId);
+  }
+);

@@ -2,7 +2,7 @@
   "name": "@billing/desktop",
   "version": "1.0.0",
   "private": true,
-  "description": "Client desktop Electron 13 pour la suite de facturation.",
+  "description": "Client desktop Electron 24 pour la suite de facturation.",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -b",
@@ -11,6 +11,6 @@
   },
   "dependencies": {
     "@billing/domain": "1.0.0",
-    "electron": "13.1.7"
+    "electron": "^24.2.0"
   }
 }

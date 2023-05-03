@@ -1,5 +1,15 @@
 # Historique du dépôt
 
+# Historique du dépôt
+
+## 2024-05-03 - Mise à niveau Node.js 20 et couverture CRUD complète
+- Migration vers Node.js 20, TypeScript 5.0, React 18/Vite 4, Express 4.18 et Electron 24.
+- Domaine `@billing/domain` enrichi : CRUD clients/produits/factures/détails, validations Zod 3.21, règles d'unicité.
+- API REST : nouveaux endpoints `POST/PATCH/DELETE` pour clients & produits, gestion des lignes (`/invoices/:id/lines`), réponses 422/404/409 selon les erreurs.
+- Interface web : formulaires de création/édition/suppression, panneau de détail facture, bascule automatique API ↔ desktop.
+- CLI : commandes `client:add|update|remove`, `product:add|update|remove`, `invoice:update|delete`, `invoice:line:add|update|remove`, messages colorés.
+- Desktop : pont IPC complet (`domain:*`) exposant toutes les opérations CRUD aux applications embarquées.
+
 ## 2021-07-25 - Publication de la suite multi-applications
 - Monorepo npm workspaces avec package `@billing/domain` (TypeScript 4.3, Zod 3.7, données Client/Produit/Facture).
 - API Express 4.17 (routes `/clients`, `/products`, `/invoices`, validation Zod, CORS, logs HTTP Morgan).

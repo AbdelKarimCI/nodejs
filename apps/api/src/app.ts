@@ -8,9 +8,16 @@ import {
   InvoiceStatus,
   PaymentStatus,
   buildInvoiceDetail,
+  clientInputSchema,
+  clientUpdateSchema,
   demoSnapshot,
   findClientInvoices,
-  invoiceInputSchema
+  invoiceInputSchema,
+  invoiceLineInputSchema,
+  invoiceLineUpdateSchema,
+  invoiceUpdateSchema,
+  productInputSchema,
+  productUpdateSchema
 } from "@billing/domain";
 
 const db = new InMemoryDatabase(demoSnapshot);
@@ -19,6 +26,43 @@ const statusUpdateSchema = z.object({
   status: z.custom<InvoiceStatus>(),
   paymentStatus: z.custom<PaymentStatus>().optional()
 });
+
+type HttpError = {
+  status: number;
+  message: string;
+  issues?: Array<{ path: string; message: string }>;
+};
+
+const mapError = (error: unknown): HttpError => {
+  if (error instanceof z.ZodError) {
+    return {
+      status: 422,
+      message: "Payload invalide",
+      issues: error.issues.map((issue) => ({
+        path: issue.path.join("."),
+        message: issue.message
+      }))
+    };
+  }
+
+  if (error instanceof Error) {
+    const base = {
+      message: error.message
+    };
+    if (/introuvable/i.test(error.message)) {
+      return { status: 404, ...base };
+    }
+    if (/impossible/i.test(error.message) || /déjà utilisé/i.test(error.message)) {
+      return { status: 409, ...base };
+    }
+    return { status: 400, ...base };
+  }
+
+  return {
+    status: 500,
+    message: "Erreur inconnue"
+  };
+};
 
 export const createApp = () => {
   const app = express();
@@ -39,18 +83,46 @@ export const createApp = () => {
     res.json(db.listClients());
   });
 
+  app.post("/clients", (req, res, next) => {
+    try {
+      const payload = clientInputSchema.parse(req.body);
+      const client = db.createClient(payload);
+      res.status(201).json(client);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get("/clients/:id", (req, res) => {
-    const client = db.listClients().find((item) => item.id === req.params.id);
+    const client = db.getClient(req.params.id);
     if (!client) {
       res.status(404).json({ message: "Client introuvable" });
       return;
     }
-
     res.json(client);
   });
 
+  app.patch("/clients/:id", (req, res, next) => {
+    try {
+      const payload = clientUpdateSchema.parse(req.body);
+      const client = db.updateClient(req.params.id, payload);
+      res.json(client);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete("/clients/:id", (req, res, next) => {
+    try {
+      db.deleteClient(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get("/clients/:id/invoices", (req, res) => {
-    const client = db.listClients().find((item) => item.id === req.params.id);
+    const client = db.getClient(req.params.id);
     if (!client) {
       res.status(404).json({ message: "Client introuvable" });
       return;
@@ -63,14 +135,62 @@ export const createApp = () => {
     res.json(db.listProducts());
   });
 
+  app.post("/products", (req, res, next) => {
+    try {
+      const payload = productInputSchema.parse(req.body);
+      const product = db.createProduct(payload);
+      res.status(201).json(product);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/products/:id", (req, res) => {
+    const product = db.getProduct(req.params.id);
+    if (!product) {
+      res.status(404).json({ message: "Produit introuvable" });
+      return;
+    }
+    res.json(product);
+  });
+
+  app.patch("/products/:id", (req, res, next) => {
+    try {
+      const payload = productUpdateSchema.parse(req.body);
+      const product = db.updateProduct(req.params.id, payload);
+      res.json(product);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete("/products/:id", (req, res, next) => {
+    try {
+      db.deleteProduct(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/tax-rates", (_req, res) => {
+    res.json(db.listTaxRates());
+  });
+
   app.get("/invoices", (req, res) => {
     const snapshot = db.getSnapshot();
-    const { status } = req.query;
+    const { status, client } = req.query;
 
     const invoices = snapshot.invoices
-      .filter((invoice) =>
-        status ? invoice.status === String(status) : true
-      )
+      .filter((invoice) => {
+        if (status && invoice.status !== String(status)) {
+          return false;
+        }
+        if (client && invoice.clientId !== String(client)) {
+          return false;
+        }
+        return true;
+      })
       .map((invoice) => buildInvoiceDetail(invoice, snapshot));
 
     res.json(invoices);
@@ -91,6 +211,54 @@ export const createApp = () => {
       const payload = invoiceInputSchema.parse(req.body);
       const detail = db.createInvoice(payload);
       res.status(201).json(detail);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.patch("/invoices/:id", (req, res, next) => {
+    try {
+      const payload = invoiceUpdateSchema.parse(req.body);
+      const detail = db.updateInvoice(req.params.id, payload);
+      res.json(detail);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete("/invoices/:id", (req, res, next) => {
+    try {
+      db.deleteInvoice(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/invoices/:id/lines", (req, res, next) => {
+    try {
+      const payload = invoiceLineInputSchema.parse(req.body);
+      const detail = db.addInvoiceLine(req.params.id, payload);
+      res.status(201).json(detail);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.patch("/invoices/:id/lines/:lineId", (req, res, next) => {
+    try {
+      const payload = invoiceLineUpdateSchema.parse(req.body);
+      const detail = db.updateInvoiceLine(req.params.id, req.params.lineId, payload);
+      res.json(detail);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete("/invoices/:id/lines/:lineId", (req, res, next) => {
+    try {
+      const detail = db.removeInvoiceLine(req.params.id, req.params.lineId);
+      res.json(detail);
     } catch (error) {
       next(error);
     }
@@ -117,24 +285,10 @@ export const createApp = () => {
       res: Response,
       _next: NextFunction
     ): void => {
-      const statusCode =
-        error instanceof z.ZodError || error instanceof Error ? 400 : 500;
-      const message =
-        error instanceof z.ZodError
-          ? "Payload invalide"
-          : error instanceof Error
-          ? error.message
-          : "Erreur inconnue";
-
-      res.status(statusCode).json({
-        message,
-        issues:
-          error instanceof z.ZodError
-            ? error.issues.map((issue) => ({
-                path: issue.path.join("."),
-                message: issue.message
-              }))
-            : undefined
+      const mapped = mapError(error);
+      res.status(mapped.status).json({
+        message: mapped.message,
+        issues: mapped.issues
       });
     }
   );
