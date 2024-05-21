@@ -55,6 +55,9 @@ const mapError = (error: unknown): HttpError => {
     if (/impossible/i.test(error.message) || /déjà utilisé/i.test(error.message)) {
       return { status: 409, ...base };
     }
+    if (/référence invalide/i.test(error.message)) {
+      return { status: 422, ...base };
+    }
     return { status: 400, ...base };
   }
 
@@ -177,6 +180,18 @@ export const createApp = () => {
     res.json(db.listTaxRates());
   });
 
+  app.get("/analytics/summary", (req, res, next) => {
+    try {
+      const { asOf } = req.query;
+      const summary = db.getAnalyticsSummary(
+        typeof asOf === "string" && asOf.length > 0 ? asOf : new Date()
+      );
+      res.json(summary);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get("/invoices", (req, res) => {
     const snapshot = db.getSnapshot();
     const { status, client } = req.query;
@@ -295,3 +310,5 @@ export const createApp = () => {
 
   return app;
 };
+
+

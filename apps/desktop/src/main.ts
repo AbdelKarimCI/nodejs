@@ -166,3 +166,11 @@ ipcMain.handle(
     return db.removeInvoiceLine(args.id, args.lineId);
   }
 );
+
+ipcMain.handle(
+  "domain:analytics:summary",
+  (_event, args: { asOf?: string } | undefined) => {
+    const reference = args?.asOf ?? new Date();
+    return db.getAnalyticsSummary(reference);
+  }
+);

@@ -5,6 +5,7 @@ import ora from "ora";
 
 import {
   CurrencyCode,
+  AnalyticsSummary,
   InMemoryDatabase,
   InvoiceDetail,
   InvoiceStatus,
@@ -24,6 +25,13 @@ const formatCurrency = (amount: number, currency: CurrencyCode = "EUR") =>
 
 const formatDate = (input: string) =>
   new Date(input).toLocaleDateString("fr-FR");
+
+const formatPercent = (value: number) =>
+  new Intl.NumberFormat("fr-FR", {
+    style: "percent",
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1
+  }).format(value);
 
 const run =
   <T extends unknown[]>(action: (...args: T) => void | Promise<void>) =>
@@ -75,6 +83,89 @@ const printInvoice = (detail: InvoiceDetail) => {
   );
 };
 
+const printAnalyticsSummary = (summary: AnalyticsSummary) => {
+  console.log(chalk.bold("=== Statistiques globales ==="));
+  summary.totals.forEach((totals) => {
+    console.log(
+      `  ${totals.currency} : CA ${formatCurrency(
+        totals.gross,
+        totals.currency
+      )} (HT ${formatCurrency(totals.net, totals.currency)}, TVA ${formatCurrency(
+        totals.tax,
+        totals.currency
+      )})`
+    );
+  });
+
+  if (summary.yearToDate.length > 0) {
+    console.log(chalk.bold("\nAnnée en cours"));
+    summary.yearToDate.forEach((entry) => {
+      const growth =
+        entry.growthRate === null ? "n/a" : formatPercent(entry.growthRate);
+      console.log(
+        `  ${entry.currency} : ${formatCurrency(
+          entry.gross,
+          entry.currency
+        )} (variation ${growth})`
+      );
+    });
+  }
+
+  console.log(chalk.bold("\nEncours & retards"));
+  console.log(
+    `  ${summary.outstanding.openInvoices} facture(s) ouvertes, ${summary.outstanding.overdueInvoices} en retard`
+  );
+  summary.outstanding.totals.forEach((totals) => {
+    console.log(
+      `  ${totals.currency} : ${formatCurrency(
+        totals.gross,
+        totals.currency
+      )} à encaisser`
+    );
+  });
+
+  if (summary.outstanding.nextDue.length > 0) {
+    console.log(chalk.bold("\nProchaines échéances"));
+    summary.outstanding.nextDue.forEach((item) => {
+      const label =
+        item.daysUntilDue < 0
+          ? `${Math.abs(item.daysUntilDue)} j de retard`
+          : `${item.daysUntilDue} j restants`;
+      console.log(
+        `  ${item.code} · ${item.clientName} · ${formatDate(
+          item.dueDate
+        )} · ${formatCurrency(item.gross, item.currency)} (${label})`
+      );
+    });
+  }
+
+  if (summary.topClients.length > 0) {
+    console.log(chalk.bold("\nTop clients"));
+    summary.topClients.forEach((client, index) => {
+      console.log(
+        `  ${index + 1}. ${client.companyName} · ${formatCurrency(
+          client.gross,
+          client.currency
+        )} (${client.invoiceCount} facture${client.invoiceCount > 1 ? "s" : ""})`
+      );
+    });
+  }
+
+  if (summary.revenueByMonth.length > 0) {
+    console.log(chalk.bold("\nRevenus mensuels"));
+    summary.revenueByMonth
+      .slice(-6)
+      .forEach((point) => {
+        console.log(
+          `  ${point.label} (${point.currency}) · ${formatCurrency(
+            point.gross,
+            point.currency
+          )}`
+        );
+      });
+  }
+};
+
 program
   .name("billing")
   .description("Console facturation (clients, produits, factures)")
@@ -118,6 +209,23 @@ program
           }${client.isActive ? "" : chalk.yellow(" (inactif)")}`
         );
       });
+    })
+  );
+
+program
+  .command("reports")
+  .description(
+    "Affiche un résumé analytique (CA, encours, top clients, timeline)."
+  )
+  .option("--as-of <date>", "Date de référence (YYYY-MM-DD)")
+  .action(
+    run((options: { asOf?: string }) => {
+      const reference = options.asOf ? new Date(options.asOf) : new Date();
+      if (Number.isNaN(reference.getTime())) {
+        throw new Error("Date de référence invalide.");
+      }
+      const summary = db.getAnalyticsSummary(reference);
+      printAnalyticsSummary(summary);
     })
   );
 

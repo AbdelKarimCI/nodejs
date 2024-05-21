@@ -1,6 +1,13 @@
 # Historique du dépôt
 
-# Historique du dépôt
+## 2024-05-21 - Migration Node.js 22 et analytics temps réel
+- Mise à niveau vers Node.js 22, TypeScript 5.4, Vite 5, Express 4.19 et Electron 30.
+- Domaine `@billing/domain` : adoption de crypto.randomUUID, service `buildAnalyticsSummary`, dataset 2023-2024 et validations Zod 3.22.
+- API REST : endpoint /analytics/summary, meilleur mapping d'erreurs (422 sur date invalide) et parité CRUD.
+- Interface web : tableau de bord enrichi (croissance YTD, encours multi-devise, top clients, échéances, timeline) et styles modernisés.
+- CLI : nouvelle commande 
+eports pour générer les indicateurs CA/encours/tendances.
+- Desktop : pont IPC domain:analytics:summary et passage à Electron 30.
 
 ## 2024-05-03 - Mise à niveau Node.js 20 et couverture CRUD complète
 - Migration vers Node.js 20, TypeScript 5.0, React 18/Vite 4, Express 4.18 et Electron 24.

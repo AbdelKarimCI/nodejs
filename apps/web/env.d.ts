@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 import type {
+  AnalyticsSummary,
   Client,
   ClientInput,
   ClientUpdateInput,
@@ -58,6 +59,7 @@ declare global {
         id: string,
         lineId: string
       ) => Promise<InvoiceDetail>;
+      analyticsSummary: (asOf?: string) => Promise<AnalyticsSummary>;
     };
   }
 }

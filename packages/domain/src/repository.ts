@@ -1,4 +1,4 @@
-import { v4 as uuid } from "uuid";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 import {
@@ -14,6 +14,10 @@ import {
   TaxRate
 } from "./entities";
 import { demoSnapshot } from "./data";
+import {
+  AnalyticsSummary,
+  buildAnalyticsSummary
+} from "./services/analyticsService";
 import { buildInvoiceDetail } from "./services/invoiceService";
 
 const languageSchema = z.enum(["fr", "en", "ar"]);
@@ -137,26 +141,12 @@ const hasMeaningfulValue = (value: unknown): boolean => {
   return true;
 };
 
-const cloneAddress = (address: Address): Address => ({ ...address });
+const cloneAddress = (address: Address): Address => structuredClone(address);
 
-const cloneClientEntity = (client: Client): Client => ({
-  ...client,
-  contact: { ...client.contact },
-  billingAddress: cloneAddress(client.billingAddress),
-  shippingAddress: client.shippingAddress
-    ? cloneAddress(client.shippingAddress)
-    : undefined
-});
+const cloneClientEntity = (client: Client): Client => structuredClone(client);
 
-const cloneSnapshot = (snapshot: DomainSnapshot): DomainSnapshot => ({
-  clients: snapshot.clients.map((client) => cloneClientEntity(client)),
-  products: snapshot.products.map((product) => ({ ...product })),
-  taxRates: snapshot.taxRates.map((rate) => ({ ...rate })),
-  invoices: snapshot.invoices.map((invoice) => ({
-    ...invoice,
-    lineItems: invoice.lineItems.map((line) => ({ ...line }))
-  }))
-});
+const cloneSnapshot = (snapshot: DomainSnapshot): DomainSnapshot =>
+  structuredClone(snapshot);
 
 const buildInvoiceCode = (issueDate: string, invoiceId: string): string => {
   const normalized = new Date(issueDate).toISOString().slice(0, 7).replace("-", "");
@@ -176,6 +166,17 @@ export class InMemoryDatabase {
 
   getSnapshot(): DomainSnapshot {
     return cloneSnapshot(this.snapshot);
+  }
+
+  getAnalyticsSummary(referenceDate: Date | string = new Date()): AnalyticsSummary {
+    const normalized =
+      typeof referenceDate === "string"
+        ? new Date(referenceDate)
+        : new Date(referenceDate);
+    if (Number.isNaN(normalized.getTime())) {
+      throw new Error("Date de référence invalide pour l'analyse.");
+    }
+    return buildAnalyticsSummary(this.snapshot, normalized);
   }
 
   listClients(): Client[] {
@@ -222,7 +223,7 @@ export class InMemoryDatabase {
 
     const now = new Date().toISOString();
     const client: Client = {
-      id: uuid(),
+      id: randomUUID(),
       code: payload.code,
       companyName: payload.companyName,
       contact: { ...payload.contact },
@@ -324,7 +325,7 @@ export class InMemoryDatabase {
 
     const now = new Date().toISOString();
     const product: Product = {
-      id: uuid(),
+      id: randomUUID(),
       sku: payload.sku,
       name: payload.name,
       unitPrice: payload.unitPrice,
@@ -413,11 +414,11 @@ export class InMemoryDatabase {
     });
 
     const now = new Date().toISOString();
-    const invoiceId = uuid();
+    const invoiceId = randomUUID();
     const invoiceCode = buildInvoiceCode(payload.issueDate, invoiceId);
 
     const lineItems: InvoiceLine[] = payload.lineItems.map((line) => ({
-      id: uuid(),
+      id: randomUUID(),
       productId: line.productId,
       quantity: line.quantity,
       unitPrice: line.unitPrice,
@@ -500,7 +501,7 @@ export class InMemoryDatabase {
     }
 
     invoice.lineItems.push({
-      id: uuid(),
+      id: randomUUID(),
       productId: payload.productId,
       quantity: payload.quantity,
       unitPrice: payload.unitPrice,

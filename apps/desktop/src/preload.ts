@@ -30,5 +30,7 @@ contextBridge.exposeInMainWorld("billingApi", {
   updateInvoiceLine: (id: string, lineId: string, patch: unknown) =>
     ipcRenderer.invoke("domain:invoice:line:update", { id, lineId, patch }),
   removeInvoiceLine: (id: string, lineId: string) =>
-    ipcRenderer.invoke("domain:invoice:line:remove", { id, lineId })
+    ipcRenderer.invoke("domain:invoice:line:remove", { id, lineId }),
+  analyticsSummary: (asOf?: string) =>
+    ipcRenderer.invoke("domain:analytics:summary", { asOf })
 });

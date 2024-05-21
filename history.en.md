@@ -1,5 +1,13 @@
 # Repository timeline
 
+## 2024-05-21 - Node.js 22 upgrade and real-time analytics
+- Upgraded to Node.js 22, TypeScript 5.4, Vite 5, Express 4.19 and Electron 30.
+- `@billing/domain`: switched to crypto.randomUUID, shipped `buildAnalyticsSummary`, refreshed 2023-2024 sample data and Zod 3.22 validation.
+- REST API: new /analytics/summary endpoint, improved error mapping (422 on invalid reference date) and full CRUD parity.
+- Web UI: redesigned dashboard with YTD growth, multi-currency outstanding, top customers, due-date watchlist and monthly timeline.
+- CLI: added `reports` command delivering KPI snapshots (revenue, outstanding, trends).
+- Desktop: IPC bridge exposes domain:analytics:summary and now targets Electron 30.
+
 ## 2024-05-03 - Node.js 20 upgrade and full CRUD coverage
 - Migrated to Node.js 20, TypeScript 5.0, React 18/Vite 4, Express 4.18 and Electron 24.
 - `@billing/domain` gains full CRUD for clients/products/invoices/lines with Zod 3.21 validation and business safeguards.

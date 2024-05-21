@@ -25,8 +25,8 @@ const snapshot: DomainSnapshot = {
         country: "France"
       },
       isActive: true,
-      createdAt: "2021-01-12T08:00:00.000Z",
-      updatedAt: "2021-06-01T09:15:00.000Z"
+      createdAt: "2022-01-12T08:00:00.000Z",
+      updatedAt: "2024-04-10T09:15:00.000Z"
     },
     {
       id: "cli-002",
@@ -51,8 +51,8 @@ const snapshot: DomainSnapshot = {
         country: "Tunisie"
       },
       isActive: true,
-      createdAt: "2021-02-03T09:30:00.000Z",
-      updatedAt: "2021-06-21T11:00:00.000Z"
+      createdAt: "2022-02-03T09:30:00.000Z",
+      updatedAt: "2024-03-21T11:00:00.000Z"
     },
     {
       id: "cli-003",
@@ -68,17 +68,43 @@ const snapshot: DomainSnapshot = {
         street: "221B Baker Street",
         postalCode: "NW1 6XE",
         city: "London",
-        country: "United Kingdom"
+        country: "Royaume-Uni"
       },
       shippingAddress: {
         street: "221B Baker Street",
         postalCode: "NW1 6XE",
         city: "London",
-        country: "United Kingdom"
+        country: "Royaume-Uni"
       },
       isActive: true,
-      createdAt: "2021-03-14T10:00:00.000Z",
-      updatedAt: "2021-07-02T14:40:00.000Z"
+      createdAt: "2022-03-14T10:00:00.000Z",
+      updatedAt: "2024-04-05T14:40:00.000Z"
+    },
+    {
+      id: "cli-004",
+      code: "CL-ATLAS",
+      companyName: "Atlas Logistics",
+      contact: {
+        fullName: "Youssef Benali",
+        email: "youssef.benali@atlas.example",
+        phone: "+212 5 22 00 04 04",
+        language: "fr"
+      },
+      billingAddress: {
+        street: "Avenue Hassan II",
+        postalCode: "20000",
+        city: "Casablanca",
+        country: "Maroc"
+      },
+      shippingAddress: {
+        street: "Avenue Hassan II",
+        postalCode: "20000",
+        city: "Casablanca",
+        country: "Maroc"
+      },
+      isActive: true,
+      createdAt: "2023-02-20T09:00:00.000Z",
+      updatedAt: "2024-03-15T08:30:00.000Z"
     }
   ],
   taxRates: [
@@ -96,128 +122,188 @@ const snapshot: DomainSnapshot = {
     },
     {
       id: "tax-uk-standard",
-      label: "VAT UK 20%",
+      label: "VAT Royaume-Uni 20%",
       percentage: 0.2,
-      country: "United Kingdom"
+      country: "Royaume-Uni"
+    },
+    {
+      id: "tax-ma-standard",
+      label: "TVA Maroc 20%",
+      percentage: 0.2,
+      country: "Maroc"
     }
   ],
   products: [
     {
       id: "prd-001",
       sku: "SVC-ATELIER",
-      name: "Atelier de d\u00e9ploiement",
-      unitPrice: 950,
+      name: "Atelier de déploiement",
+      unitPrice: 980,
       currency: "EUR",
       taxRateId: "tax-fr-standard",
       isActive: true,
-      createdAt: "2021-01-20T09:00:00.000Z",
-      updatedAt: "2021-06-12T13:00:00.000Z"
+      createdAt: "2022-01-20T09:00:00.000Z",
+      updatedAt: "2024-02-12T13:00:00.000Z"
     },
     {
       id: "prd-002",
       sku: "SVC-FORMATION",
-      name: "Formation facturation avanc\u00e9e",
-      unitPrice: 1200,
+      name: "Formation facturation avancée",
+      unitPrice: 1450,
       currency: "EUR",
       taxRateId: "tax-fr-standard",
       isActive: true,
-      createdAt: "2021-02-11T12:00:00.000Z",
-      updatedAt: "2021-06-05T08:45:00.000Z"
+      createdAt: "2022-02-11T12:00:00.000Z",
+      updatedAt: "2024-03-05T08:45:00.000Z"
     },
     {
       id: "prd-003",
       sku: "LIC-BILLING",
       name: "Licence plateforme facturation (1 an)",
-      unitPrice: 1800,
+      unitPrice: 2100,
       currency: "EUR",
       taxRateId: "tax-uk-standard",
       isActive: true,
-      createdAt: "2021-02-24T15:00:00.000Z",
-      updatedAt: "2021-07-01T15:42:00.000Z"
+      createdAt: "2022-04-24T15:00:00.000Z",
+      updatedAt: "2024-01-18T15:42:00.000Z"
+    },
+    {
+      id: "prd-004",
+      sku: "SVC-TUNISIE",
+      name: "Coaching fiscalité Tunisie",
+      unitPrice: 1800,
+      currency: "TND",
+      taxRateId: "tax-tn-standard",
+      isActive: true,
+      createdAt: "2023-05-11T09:00:00.000Z",
+      updatedAt: "2024-03-22T11:10:00.000Z"
     }
   ],
   invoices: [
     {
-      id: "inv-2021-001",
-      code: "FAC-2021-001",
+      id: "inv-2024-001",
+      code: "FAC-2024-001",
       clientId: "cli-001",
-      issueDate: "2021-06-10",
-      dueDate: "2021-07-10",
+      issueDate: "2024-03-15",
+      dueDate: "2024-04-14",
       currency: "EUR",
       status: "sent" as InvoiceStatus,
       paymentStatus: "partial" as PaymentStatus,
       lineItems: [
         {
-          id: "line-001",
+          id: "line-2024-001-1",
           productId: "prd-001",
           quantity: 2,
-          unitPrice: 900,
-          description: "Atelier sur site",
+          unitPrice: 970,
+          description: "Atelier sur site Paris",
           discountRate: 0.05
         },
         {
-          id: "line-002",
+          id: "line-2024-001-2",
           productId: "prd-002",
           quantity: 1,
-          unitPrice: 1200,
-          description: "Journ\u00e9e de formation \u00e0 Paris"
+          unitPrice: 1450,
+          description: "Formation équipe finance"
         }
       ],
-      notes: "R\u00e8glement 30% d\u00e9j\u00e0 per\u00e7u par virement.",
-      createdAt: "2021-06-10T09:10:00.000Z",
-      updatedAt: "2021-06-20T10:00:00.000Z"
+      notes: "30% versé à la commande.",
+      createdAt: "2024-03-15T08:30:00.000Z",
+      updatedAt: "2024-04-02T09:45:00.000Z"
     },
     {
-      id: "inv-2021-002",
-      code: "FAC-2021-002",
+      id: "inv-2024-002",
+      code: "FAC-2024-002",
       clientId: "cli-002",
-      issueDate: "2021-06-28",
-      dueDate: "2021-07-28",
-      currency: "EUR",
+      issueDate: "2024-04-05",
+      dueDate: "2024-05-05",
+      currency: "TND",
       status: "draft" as InvoiceStatus,
       paymentStatus: "unpaid" as PaymentStatus,
       lineItems: [
         {
-          id: "line-003",
-          productId: "prd-001",
-          quantity: 1,
-          unitPrice: 950,
-          description: "Atelier de lancement \u00e0 Tunis",
+          id: "line-2024-002-1",
+          productId: "prd-004",
+          quantity: 3,
+          unitPrice: 1800,
+          description: "Accompagnement TVA locale",
           taxRateId: "tax-tn-standard"
-        },
-        {
-          id: "line-004",
-          productId: "prd-003",
-          quantity: 1,
-          unitPrice: 1750,
-          description: "Licence plateforme (tarif pr\u00e9f\u00e9rentiel)",
-          discountRate: 0.1
         }
       ],
-      notes: "Contient la licence annuelle promotionnelle.",
-      createdAt: "2021-06-28T13:30:00.000Z",
-      updatedAt: "2021-06-28T13:30:00.000Z"
+      notes: "Inclure la version arabe de la documentation.",
+      createdAt: "2024-04-05T10:00:00.000Z",
+      updatedAt: "2024-04-05T10:00:00.000Z"
     },
     {
-      id: "inv-2021-003",
-      code: "FAC-2021-003",
+      id: "inv-2024-003",
+      code: "FAC-2024-003",
       clientId: "cli-003",
-      issueDate: "2021-07-02",
-      dueDate: "2021-08-01",
+      issueDate: "2024-02-20",
+      dueDate: "2024-03-21",
       currency: "EUR",
-      status: "sent" as InvoiceStatus,
+      status: "overdue" as InvoiceStatus,
       paymentStatus: "unpaid" as PaymentStatus,
       lineItems: [
         {
-          id: "line-005",
+          id: "line-2024-003-1",
           productId: "prd-003",
           quantity: 1,
-          unitPrice: 1800,
-          description: "Licence Europe (support anglais inclus)"
+          unitPrice: 2000,
+          description: "Renouvellement licence premium",
+          discountRate: 0.1
         }
       ],
-      createdAt: "2021-07-02T16:00:00.000Z",
-      updatedAt: "2021-07-02T16:00:00.000Z"
+      createdAt: "2024-02-20T09:15:00.000Z",
+      updatedAt: "2024-04-10T08:20:00.000Z"
+    },
+    {
+      id: "inv-2023-010",
+      code: "FAC-2023-010",
+      clientId: "cli-001",
+      issueDate: "2023-11-15",
+      dueDate: "2023-12-15",
+      currency: "EUR",
+      status: "paid" as InvoiceStatus,
+      paymentStatus: "paid" as PaymentStatus,
+      lineItems: [
+        {
+          id: "line-2023-010-1",
+          productId: "prd-003",
+          quantity: 1,
+          unitPrice: 1900,
+          description: "Licence plateforme 2023"
+        }
+      ],
+      createdAt: "2023-11-15T10:00:00.000Z",
+      updatedAt: "2024-01-05T09:00:00.000Z"
+    },
+    {
+      id: "inv-2023-011",
+      code: "FAC-2023-011",
+      clientId: "cli-004",
+      issueDate: "2023-12-02",
+      dueDate: "2024-01-02",
+      currency: "EUR",
+      status: "paid" as InvoiceStatus,
+      paymentStatus: "paid" as PaymentStatus,
+      lineItems: [
+        {
+          id: "line-2023-011-1",
+          productId: "prd-001",
+          quantity: 1,
+          unitPrice: 980,
+          description: "Atelier Casablanca"
+        },
+        {
+          id: "line-2023-011-2",
+          productId: "prd-002",
+          quantity: 1,
+          unitPrice: 1400,
+          discountRate: 0.1,
+          description: "Formation équipe Atlas"
+        }
+      ],
+      createdAt: "2023-12-02T09:00:00.000Z",
+      updatedAt: "2024-01-10T08:15:00.000Z"
     }
   ]
 };

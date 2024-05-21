@@ -1,12 +1,12 @@
 {
   "name": "nodejs-billing-suite",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Suite facturation Node.js (web, API, desktop, console) autour du domaine Client/Produit/Facture/DetailFacture.",
   "author": "AbdelKarimCI",
   "license": "MIT",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "workspaces": [
     "packages/*",
@@ -24,35 +24,35 @@
     "desktop:build": "npm run build --workspace @billing/desktop"
   },
   "devDependencies": {
-    "@types/chalk": "^4.0.0",
-    "@types/express": "^4.17.17",
-    "@types/morgan": "^1.9.4",
-    "@types/node": "^20.1.0",
-    "@types/react": "^18.0.28",
-    "@types/react-dom": "^18.0.11",
-    "@typescript-eslint/eslint-plugin": "^5.59.0",
-    "@typescript-eslint/parser": "^5.59.0",
-    "@vitejs/plugin-react": "^3.1.0",
-    "eslint": "^8.39.0",
-    "eslint-config-prettier": "^8.8.0",
-    "eslint-plugin-react": "^7.32.2",
-    "mocha": "^10.2.0",
-    "rimraf": "^4.4.1",
-    "ts-node": "^10.9.1",
+    "@types/chalk": "^4.1.1",
+    "@types/express": "^4.17.21",
+    "@types/morgan": "^1.9.5",
+    "@types/node": "^20.12.7",
+    "@types/react": "^18.2.21",
+    "@types/react-dom": "^18.2.7",
+    "@typescript-eslint/eslint-plugin": "^6.21.0",
+    "@typescript-eslint/parser": "^6.21.0",
+    "@vitejs/plugin-react": "^4.2.1",
+    "eslint": "^8.57.0",
+    "eslint-config-prettier": "^9.1.0",
+    "eslint-plugin-react": "^7.33.2",
+    "mocha": "^10.4.0",
+    "rimraf": "^5.0.5",
+    "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
-    "typescript": "^5.0.4",
-    "vite": "^4.3.2"
+    "tsx": "^4.7.0",
+    "typescript": "^5.4.5",
+    "vite": "^5.2.9"
   },
   "dependencies": {
     "chalk": "^4.1.2",
-    "commander": "^10.0.0",
+    "commander": "^11.1.0",
     "cors": "^2.8.5",
-    "express": "^4.18.2",
+    "express": "^4.19.2",
     "morgan": "^1.10.0",
     "ora": "^5.4.1",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "uuid": "^8.3.2",
-    "zod": "^3.21.4"
+    "zod": "^3.22.4"
   }
 }

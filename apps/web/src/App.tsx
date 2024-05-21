@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 import {
+  AnalyticsSummary,
   Client,
   ClientInput,
   ClientUpdateInput,
@@ -17,6 +18,7 @@ import {
   ProductInput,
   ProductUpdateInput,
   TaxRate,
+  buildAnalyticsSummary,
   buildInvoiceDetail,
   demoSnapshot
 } from "@billing/domain";
@@ -35,6 +37,7 @@ interface BillingDataSource {
   deleteProduct(id: string): Promise<void>;
   listTaxRates(): Promise<TaxRate[]>;
   listInvoices(): Promise<InvoiceDetail[]>;
+  getAnalyticsSummary(asOf?: string): Promise<AnalyticsSummary>;
   createInvoice(input: InvoiceInput): Promise<InvoiceDetail>;
   updateInvoice(id: string, input: InvoiceUpdateInput): Promise<InvoiceDetail>;
   deleteInvoice(id: string): Promise<void>;
@@ -80,6 +83,13 @@ const formatCurrencyValue = (amount: number, currency: CurrencyCode = "EUR") =>
 
 const formatDate = (input: string) =>
   new Date(input).toLocaleDateString("fr-FR");
+
+const formatPercentValue = (value: number) =>
+  new Intl.NumberFormat("fr-FR", {
+    style: "percent",
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1
+  }).format(value);
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -159,6 +169,10 @@ const createApiDataSource = (baseUrl: string): BillingDataSource => {
       request<void>(`/products/${id}`, { method: "DELETE" }, false),
     listTaxRates: () => request<TaxRate[]>("/tax-rates"),
     listInvoices: () => request<InvoiceDetail[]>("/invoices"),
+    getAnalyticsSummary: (asOf) =>
+      request<AnalyticsSummary>(
+        `/analytics/summary${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`
+      ),
     createInvoice: (input) =>
       request<InvoiceDetail>("/invoices", {
         method: "POST",
@@ -201,6 +215,7 @@ const createDesktopDataSource = (
   deleteProduct: (id) => api.deleteProduct(id),
   listTaxRates: () => api.listTaxRates(),
   listInvoices: () => api.listInvoices(),
+  getAnalyticsSummary: (asOf) => api.analyticsSummary(asOf),
   createInvoice: (input) => api.createInvoice(input),
   updateInvoice: (id, input) => api.updateInvoice(id, input),
   deleteInvoice: (id) => api.deleteInvoice(id),
@@ -232,12 +247,18 @@ const useBillingData = () => {
       ),
     []
   );
+  const fallbackAnalytics = useMemo(
+    () => buildAnalyticsSummary(demoSnapshot, new Date()),
+    []
+  );
 
   const [clients, setClients] = useState<Client[]>(demoSnapshot.clients);
   const [products, setProducts] = useState<Product[]>(demoSnapshot.products);
   const [invoices, setInvoices] =
     useState<InvoiceDetail[]>(fallbackInvoices);
   const [taxRates, setTaxRates] = useState<TaxRate[]>(demoSnapshot.taxRates);
+  const [analytics, setAnalytics] =
+    useState<AnalyticsSummary>(fallbackAnalytics);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<"api" | "desktop" | "demo">(mode);
@@ -245,18 +266,26 @@ const useBillingData = () => {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [clientsData, productsData, invoicesData, taxRatesData] =
+      const [
+        clientsData,
+        productsData,
+        invoicesData,
+        taxRatesData,
+        analyticsData
+      ] =
         await Promise.all([
           dataSource.listClients(),
           dataSource.listProducts(),
           dataSource.listInvoices(),
-          dataSource.listTaxRates()
+          dataSource.listTaxRates(),
+          dataSource.getAnalyticsSummary()
         ]);
 
       setClients(clientsData);
       setProducts(productsData);
       setInvoices(invoicesData);
       setTaxRates(taxRatesData);
+      setAnalytics(analyticsData);
       setSource(mode);
       setError(null);
     } catch (err) {
@@ -265,11 +294,12 @@ const useBillingData = () => {
       setProducts(demoSnapshot.products);
       setInvoices(fallbackInvoices);
       setTaxRates(demoSnapshot.taxRates);
+      setAnalytics(fallbackAnalytics);
       setSource("demo");
     } finally {
       setLoading(false);
     }
-  }, [dataSource, fallbackInvoices, mode]);
+  }, [dataSource, fallbackAnalytics, fallbackInvoices, mode]);
 
   useEffect(() => {
     refresh().catch(() => undefined);
@@ -315,6 +345,7 @@ const useBillingData = () => {
     products,
     invoices,
     taxRates,
+    analytics,
     loading,
     error,
     source,
@@ -1580,72 +1611,224 @@ const InvoicesSection = ({
 };
 
 interface DashboardSectionProps {
-  invoices: InvoiceDetail[];
   clients: Client[];
+  analytics: AnalyticsSummary;
 }
 
 const DashboardSection = ({
-  invoices,
-  clients
+  clients,
+  analytics
 }: DashboardSectionProps) => {
-  const totals = useMemo(() => {
-    return invoices.reduce(
-      (acc, invoice) => {
-        acc.net += invoice.totals.netTotal;
-        acc.tax += invoice.totals.taxTotal;
-        acc.gross += invoice.totals.grossTotal;
-        if (invoice.status === "overdue") {
-          acc.overdue += 1;
-        }
-        if (invoice.paymentStatus !== "paid") {
-          acc.unpaidGross += invoice.totals.grossTotal;
-        }
-        return acc;
-      },
-      { net: 0, tax: 0, gross: 0, overdue: 0, unpaidGross: 0 }
+  const totalsByCurrency = useMemo(
+    () => [...analytics.totals].toSorted((a, b) => b.gross - a.gross),
+    [analytics]
+  );
+
+  const mainTotals = totalsByCurrency[0] ?? null;
+
+  const outstandingTotals = useMemo(
+    () => [...analytics.outstanding.totals].toSorted((a, b) => b.gross - a.gross),
+    [analytics]
+  );
+
+  const ytdEntry = useMemo(() => {
+    if (analytics.yearToDate.length === 0) {
+      return null;
+    }
+    if (!mainTotals) {
+      return analytics.yearToDate[0];
+    }
+    return (
+      analytics.yearToDate.find(
+        (entry) => entry.currency === mainTotals.currency
+      ) ?? analytics.yearToDate[0]
     );
-  }, [invoices]);
+  }, [analytics, mainTotals]);
+
+  const topClients = useMemo(
+    () => analytics.topClients.slice(0, 3),
+    [analytics]
+  );
+
+  const upcoming = useMemo(
+    () => analytics.outstanding.nextDue.slice(0, 4),
+    [analytics]
+  );
+
+  const revenueTimeline = useMemo(
+    () => analytics.revenueByMonth.slice(-6),
+    [analytics]
+  );
 
   const latestClient = useMemo(() => {
     if (clients.length === 0) {
       return null;
     }
-    return [...clients].sort(
-      (a, b) =>
-        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-    )[0];
+    return clients
+      .toSorted(
+        (a, b) =>
+          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+      )[0];
   }, [clients]);
 
   return (
-    <section className="cards">
-      <article>
-        <h2>Chiffre d&apos;affaires</h2>
-        <p>{formatCurrencyValue(totals.gross)}</p>
-        <small>HT {formatCurrencyValue(totals.net)}</small>
-      </article>
-      <article>
-        <h2>Factures ouvertes</h2>
-        <p>{totals.overdue}</p>
-        <small>
-          {formatCurrencyValue(totals.unpaidGross)} à encaisser ({totals.overdue}{" "}
-          en retard)
-        </small>
-      </article>
-      <article>
-        <h2>Clients actifs</h2>
-        <p>{clients.length}</p>
-        <small>
-          Dernière mise à jour :{" "}
-          {latestClient ? formatDate(latestClient.updatedAt) : "N/A"}
-        </small>
-      </article>
+    <section className="dashboard-section">
+      <div className="cards">
+        <article>
+          <h2>Chiffre d&apos;affaires (12 mois)</h2>
+          <p>
+            {mainTotals
+              ? formatCurrencyValue(mainTotals.gross, mainTotals.currency)
+              : "—"}
+          </p>
+          <small>
+            {totalsByCurrency.length === 0 ? (
+              <span className="metric-line">Aucune donnée disponible.</span>
+            ) : (
+              totalsByCurrency.map((totals) => (
+                <span className="metric-line" key={totals.currency}>
+                  {totals.currency} · HT{" "}
+                  {formatCurrencyValue(totals.net, totals.currency)} · TVA{" "}
+                  {formatCurrencyValue(totals.tax, totals.currency)}
+                </span>
+              ))
+            )}
+          </small>
+        </article>
+        <article>
+          <h2>Encours</h2>
+          <p>{analytics.outstanding.openInvoices}</p>
+          <small>
+            <span className="metric-line">
+              {analytics.outstanding.overdueInvoices} en retard
+            </span>
+            {outstandingTotals.length === 0 ? (
+              <span className="metric-line">Encours à zéro.</span>
+            ) : (
+              outstandingTotals.map((totals) => (
+                <span className="metric-line" key={totals.currency}>
+                  {formatCurrencyValue(totals.gross, totals.currency)}
+                </span>
+              ))
+            )}
+          </small>
+        </article>
+        <article>
+          <h2>Croissance YTD</h2>
+          <p>
+            {ytdEntry
+              ? ytdEntry.growthRate === null
+                ? "n/a"
+                : formatPercentValue(ytdEntry.growthRate)
+              : "n/a"}
+          </p>
+          <small>
+            <span className="metric-line">
+              {ytdEntry
+                ? `CA ${formatCurrencyValue(
+                    ytdEntry.gross,
+                    ytdEntry.currency
+                  )}`
+                : "Pas de données sur l'année en cours."}
+            </span>
+            <span className="metric-line">
+              {latestClient
+                ? `Dernier client mis à jour : ${formatDate(
+                    latestClient.updatedAt
+                  )}`
+                : "Aucun client référencé."}
+            </span>
+            <span className="metric-line">
+              {clients.length} client(s) actifs
+            </span>
+          </small>
+        </article>
+      </div>
+
+      <div className="dashboard-panels">
+        <section className="panel">
+          <h3>Top clients</h3>
+          <ul>
+            {topClients.length === 0 ? (
+              <li>Pas encore de facturation.</li>
+            ) : (
+              topClients.map((client) => (
+                <li key={client.clientId}>
+                  <div>
+                    <strong>{client.companyName}</strong>
+                    <small>
+                      {client.invoiceCount} facture
+                      {client.invoiceCount > 1 ? "s" : ""} · dernière le{" "}
+                      {formatDate(client.lastInvoiceDate)}
+                    </small>
+                  </div>
+                  <span>
+                    {formatCurrencyValue(client.gross, client.currency)}
+                  </span>
+                </li>
+              ))
+            )}
+          </ul>
+        </section>
+        <section className="panel">
+          <h3>Prochaines échéances</h3>
+          <ul>
+            {upcoming.length === 0 ? (
+              <li>Aucune échéance imminente.</li>
+            ) : (
+              upcoming.map((item) => (
+                <li key={item.invoiceId}>
+                  <div>
+                    <strong>{item.code}</strong>
+                    <small>
+                      {item.clientName} · {formatDate(item.dueDate)}
+                    </small>
+                  </div>
+                  <span className={item.daysUntilDue < 0 ? "late" : ""}>
+                    {formatCurrencyValue(item.gross, item.currency)} ·{" "}
+                    {item.daysUntilDue < 0
+                      ? `${Math.abs(item.daysUntilDue)} j de retard`
+                      : `${item.daysUntilDue} j restants`}
+                  </span>
+                </li>
+              ))
+            )}
+          </ul>
+        </section>
+        <section className="panel panel-wide">
+          <h3>Revenus mensuels</h3>
+          <ul className="timeline">
+            {revenueTimeline.length === 0 ? (
+              <li>Pas d&apos;historique.</li>
+            ) : (
+              revenueTimeline.map((point) => (
+                <li key={`${point.isoMonth}-${point.currency}`}>
+                  <span>{point.label}</span>
+                  <strong>
+                    {formatCurrencyValue(point.gross, point.currency)}
+                  </strong>
+                </li>
+              ))
+            )}
+          </ul>
+        </section>
+      </div>
     </section>
   );
 };
 
 export default function App() {
-  const { clients, products, invoices, taxRates, loading, error, source, actions } =
-    useBillingData();
+  const {
+    clients,
+    products,
+    invoices,
+    taxRates,
+    analytics,
+    loading,
+    error,
+    source,
+    actions
+  } = useBillingData();
   const [activeTab, setActiveTab] = useState<TabKey>("dashboard");
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
 
@@ -1720,7 +1903,7 @@ export default function App() {
 
       <main className="app-content">
         {activeTab === "dashboard" && (
-          <DashboardSection invoices={invoices} clients={clients} />
+          <DashboardSection clients={clients} analytics={analytics} />
         )}
 
         {activeTab === "clients" && (

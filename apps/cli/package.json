@@ -1,6 +1,6 @@
 {
   "name": "@billing/cli",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Interface console Node.js pour manipuler le domaine de facturation.",
   "main": "dist/index.js",
@@ -10,13 +10,13 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "dev": "node -r ts-node/register -r tsconfig-paths/register src/index.ts",
+    "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@billing/domain": "1.0.0",
+    "@billing/domain": "1.1.0",
     "chalk": "^4.1.2",
-    "commander": "^10.0.0",
+    "commander": "^11.1.0",
     "ora": "^5.4.1"
   }
 }
