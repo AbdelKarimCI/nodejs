@@ -1,5 +1,13 @@
 # Historique du dépôt
 
+## 2024-11-19 - Node.js 23, audit unifié et flux temps réel
+- Migration vers Node.js 23, TypeScript 5.6, Vite 5.4 et Electron 32 (alignement API/Web/Desktop).
+- Domaine `@billing/domain` : journal d'audit (500 entrées), API `listAuditLog`, `subscribe` (AbortSignal, replay), recherches plein-texte sur clients/produits/factures.
+- API REST : nouveaux endpoints `/clients|products|invoices/search`, `/audit`, `/invoices/:id/audit`, `/events/stream` (SSE JSON + filtres entity/action/scopeId/replay).
+- Interface web : onglets **Audit** et **Événements** (filtres, statut de connexion, liste en direct) + intégration desktop fallback.
+- CLI : commandes `billing audit` et `billing watch` (filtrage, durée, affichage formaté), réutilisation du bus d'événements.
+- Desktop : ajout `domain:*:search`, `domain:audit:list`, `domain:events:subscribe` pour offrir les mêmes capacités offline.
+
 ## 2024-05-21 - Migration Node.js 22 et analytics temps réel
 - Mise à niveau vers Node.js 22, TypeScript 5.4, Vite 5, Express 4.19 et Electron 30.
 - Domaine `@billing/domain` : adoption de crypto.randomUUID, service `buildAnalyticsSummary`, dataset 2023-2024 et validations Zod 3.22.

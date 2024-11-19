@@ -1,5 +1,13 @@
 # سجل المستودع
 
+## 2024-11-19 - ترقية Node.js 23 وتوحيد التدقيق والبث الحي
+- تمت الترقية إلى Node.js 23 و TypeScript 5.6 و Vite 5.4 و Electron 32 عبر جميع التطبيقات.
+- حزمة `@billing/domain`: سجل تدقيق دائري (500 حدث) مع الدالتين `listAuditLog` و `subscribe` (مرشحات، إعادة إرسال، AbortSignal) بالإضافة إلى بحث نصي عن العملاء والمنتجات والفواتير.
+- واجهة REST: مسارات `/clients|products|invoices/search`, `/audit`, `/invoices/:id/audit` ونقطة `/events/stream` (SSE) بمرشحات الكيان والإجراء والمعرّف ومعامل replay.
+- واجهة الويب: تبويبا **التدقيق** و **الأحداث اللحظية** مع حالة الاتصال ودعم وضع سطح المكتب كحل بديل.
+- CLI: أوامر `billing audit` و `billing watch` لقراءة السجل أو مراقبة الأحداث المباشرة مع replay وتحديد المدة.
+- تطبيق سطح المكتب: دعم قنوات البحث، `domain:audit:list` و `domain:events:subscribe` لتقديم نفس القدرات دون اتصال.
+
 ## 2024-05-21 - ترقية Node.js 22 والتحليلات الفورية
 - ترقية المنصة إلى Node.js 22 و TypeScript 5.4 و Vite 5 و Express 4.19 و Electron 30.
 - حزمة `@billing/domain`: استخدام crypto.randomUUID، إضافة خدمة `buildAnalyticsSummary`، تحديث بيانات العرض 2023-2024 واعتماد Zod 3.22.

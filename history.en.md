@@ -1,5 +1,13 @@
 # Repository timeline
 
+## 2024-11-19 - Node.js 23, unified audit & live events
+- Upgraded to Node.js 23, TypeScript 5.6, Vite 5.4 and Electron 32 across the suite.
+- `@billing/domain`: circular audit log (500 entries), `listAuditLog`, `subscribe` (filters, replay, AbortSignal) and full-text `search*` helpers.
+- REST API: new `/clients|products|invoices/search`, `/audit`, `/invoices/:id/audit` endpoints plus `/events/stream` SSE (JSON payload with type metadata).
+- Web UI: new **Audit** and **Live events** tabs (filters, connection status, desktop fallback) alongside the analytics dashboard.
+- CLI: added `billing audit` and `billing watch` commands with formatted output, replay and duration controls.
+- Desktop: IPC bridge now exposes search endpoints, audit listing and realtime subscriptions for offline mode.
+
 ## 2024-05-21 - Node.js 22 upgrade and real-time analytics
 - Upgraded to Node.js 22, TypeScript 5.4, Vite 5, Express 4.19 and Electron 30.
 - `@billing/domain`: switched to crypto.randomUUID, shipped `buildAnalyticsSummary`, refreshed 2023-2024 sample data and Zod 3.22 validation.

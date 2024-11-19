@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { setTimeout as delay } from "node:timers/promises";
 import chalk from "chalk";
 import { Command } from "commander";
 import ora from "ora";
@@ -6,6 +7,9 @@ import ora from "ora";
 import {
   CurrencyCode,
   AnalyticsSummary,
+  DomainEntityKind,
+  DomainEvent,
+  DomainEventAction,
   InMemoryDatabase,
   InvoiceDetail,
   InvoiceStatus,
@@ -56,6 +60,154 @@ const parseNumber = (value: string, label: string) => {
     throw new Error(`${label} doit être un nombre.`);
   }
   return parsed;
+};
+
+const parseIntOption = (
+  value: string,
+  label: string,
+  options: { min?: number; max?: number } = {}
+) => {
+  const parsed = Number.parseInt(value, 10);
+  if (Number.isNaN(parsed)) {
+    throw new Error(`${label} doit être un entier.`);
+  }
+  if (Number.isFinite(parsed)) {
+    if (options.min !== undefined && parsed < options.min) {
+      throw new Error(
+        `${label} doit être supérieur ou égal à ${options.min}.`
+      );
+    }
+    if (options.max !== undefined && parsed > options.max) {
+      throw new Error(
+        `${label} doit être inférieur ou égal à ${options.max}.`
+      );
+    }
+  }
+  return parsed;
+};
+
+const eventTimeFormat = new Intl.DateTimeFormat("fr-FR", {
+  dateStyle: "short",
+  timeStyle: "medium"
+});
+
+const domainEntityValues: DomainEntityKind[] = [
+  "client",
+  "product",
+  "invoice",
+  "invoice-line",
+  "snapshot",
+  "analytics"
+];
+
+const domainActionValues: DomainEventAction[] = [
+  "created",
+  "updated",
+  "deleted",
+  "status-changed",
+  "line-added",
+  "line-updated",
+  "line-removed",
+  "snapshot-imported",
+  "analytics-generated"
+];
+
+const parseEntityOption = (value?: string): DomainEntityKind | undefined => {
+  if (!value) {
+    return undefined;
+  }
+  const normalized = value.toLowerCase() as DomainEntityKind;
+  if (!domainEntityValues.includes(normalized)) {
+    throw new Error(
+      `Entité inconnue "${value}". Valeurs possibles: ${domainEntityValues.join(
+        ", "
+      )}.`
+    );
+  }
+  return normalized;
+};
+
+const parseActionOption = (value?: string): DomainEventAction | undefined => {
+  if (!value) {
+    return undefined;
+  }
+  const normalized = value.toLowerCase() as DomainEventAction;
+  if (!domainActionValues.includes(normalized)) {
+    throw new Error(
+      `Action inconnue "${value}". Valeurs possibles: ${domainActionValues.join(
+        ", "
+      )}.`
+    );
+  }
+  return normalized;
+};
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+
+const describeEvent = (event: DomainEvent): string => {
+  const payload = asRecord(event.payload);
+  switch (event.entity) {
+    case "client": {
+      const company = typeof payload?.companyName === "string" ? payload.companyName : "";
+      const code = typeof payload?.code === "string" ? payload.code : "";
+      return [company, code && `(${code})`].filter(Boolean).join(" ");
+    }
+    case "product": {
+      const name = typeof payload?.name === "string" ? payload.name : "";
+      const sku = typeof payload?.sku === "string" ? payload.sku : "";
+      return [name, sku && `(${sku})`].filter(Boolean).join(" ");
+    }
+    case "invoice": {
+      const code = typeof payload?.code === "string" ? payload.code : "";
+      const status = typeof payload?.status === "string" ? payload.status : "";
+      const payment =
+        typeof payload?.paymentStatus === "string" ? payload.paymentStatus : "";
+      return [code, status && `${status}/${payment}`].filter(Boolean).join(" ");
+    }
+    case "invoice-line": {
+      const product = asRecord(payload?.product);
+      const productName =
+        typeof payload?.productId === "string"
+          ? payload.productId
+          : undefined;
+      const label =
+        typeof product?.name === "string"
+          ? product.name
+          : productName ?? "ligne";
+      const quantity =
+        typeof payload?.quantity === "number" ? payload.quantity : undefined;
+      return quantity ? `${label} x${quantity}` : label;
+    }
+    case "snapshot": {
+      const reason = event.context?.reason;
+      return typeof reason === "string" ? reason : "snapshot importée";
+    }
+    case "analytics": {
+      const reference =
+        typeof event.context?.referenceDate === "string"
+          ? event.context.referenceDate
+          : "";
+      return reference ? `réf ${reference}` : "calcul analytique";
+    }
+    default:
+      return "";
+  }
+};
+
+const formatEventLine = (event: DomainEvent): string => {
+  const timestamp = eventTimeFormat.format(new Date(event.timestamp));
+  const base = `${chalk.gray(`[${timestamp}]`)} ${chalk.cyan(
+    event.entity.padEnd(12, " ")
+  )} ${chalk.green(event.action.padEnd(15, " "))}`;
+  const scope = event.scopeId ? ` ${chalk.yellow(`#${event.scopeId}`)}` : "";
+  const contextHint =
+    event.context && event.context.reason
+      ? ` ${chalk.magenta(event.context.reason)}`
+      : "";
+  const summary = describeEvent(event);
+  const details = summary ? ` - ${summary}` : "";
+  return `${base}${scope}${contextHint}${details}`.trim();
 };
 
 const printInvoice = (detail: InvoiceDetail) => {
@@ -169,7 +321,7 @@ const printAnalyticsSummary = (summary: AnalyticsSummary) => {
 program
   .name("billing")
   .description("Console facturation (clients, produits, factures)")
-  .version("2.0.0");
+  .version("1.2.0");
 
 program
   .command("clients")
@@ -227,6 +379,199 @@ program
       const summary = db.getAnalyticsSummary(reference);
       printAnalyticsSummary(summary);
     })
+  );
+
+program
+  .command("audit")
+  .description("Affiche le journal d'audit du domaine.")
+  .option("-e, --entity <entity>", "Filtre entité (client, product, invoice, invoice-line, snapshot, analytics)")
+  .option("-a, --action <action>", "Filtre action (created, updated, ...)")
+  .option("-s, --scope <id>", "Identifiant précis (clientId, invoiceId, ...)")
+  .option("--since <iso>", "À partir d'une date ISO (YYYY-MM-DD)")
+  .option("-l, --limit <number>", "Nombre maximum d'événements (défaut 20)", "20")
+  .option("--json", "Affiche le JSON brut des événements")
+  .action(
+    run(
+      (options: {
+        entity?: string;
+        action?: string;
+        scope?: string;
+        since?: string;
+        limit: string;
+        json?: boolean;
+      }) => {
+        const entity = parseEntityOption(options.entity);
+        const action = parseActionOption(options.action);
+        const scopeId = options.scope?.trim() || undefined;
+        const limit = parseIntOption(options.limit, "limit", {
+          min: 1,
+          max: 200
+        });
+        const since =
+          options.since && options.since.length > 0
+            ? (() => {
+                const parsed = new Date(options.since);
+                if (Number.isNaN(parsed.getTime())) {
+                  throw new Error("Paramètre since invalide (date ISO).");
+                }
+                return parsed.toISOString();
+              })()
+            : undefined;
+
+        const events = db.listAuditLog({
+          entity,
+          action,
+          scopeId,
+          since,
+          limit
+        });
+
+        if (options.json) {
+          console.log(JSON.stringify(events, null, 2));
+          return;
+        }
+
+        if (events.length === 0) {
+          console.log(
+            chalk.gray("Aucun événement enregistré pour ces filtres.")
+          );
+          return;
+        }
+
+        events.forEach((event) => {
+          console.log(formatEventLine(event));
+        });
+      }
+    )
+  );
+
+program
+  .command("watch")
+  .description("Observe les événements du domaine en temps réel.")
+  .option("-e, --entity <entity>", "Filtre entité (client, invoice, ...)")
+  .option("-a, --action <action>", "Filtre action (created, updated, ...)")
+  .option("-s, --scope <id>", "Identifiant précis (clientId, invoiceId, ...)")
+  .option("-r, --replay <count>", "Historique rejoué au démarrage", "5")
+  .option(
+    "-d, --duration <seconds>",
+    "Durée maximale d'écoute (0 = infini)",
+    "60"
+  )
+  .option("--json", "Affiche chaque événement sous forme JSON")
+  .action(
+    run(
+      async (options: {
+        entity?: string;
+        action?: string;
+        scope?: string;
+        replay: string;
+        duration: string;
+        json?: boolean;
+      }) => {
+        const entity = parseEntityOption(options.entity);
+        const action = parseActionOption(options.action);
+        const scopeId = options.scope?.trim() || undefined;
+        const replay = parseIntOption(options.replay, "replay", {
+          min: 0,
+          max: 200
+        });
+        const durationSeconds = parseIntOption(options.duration, "duration", {
+          min: 0,
+          max: 3600
+        });
+
+        const manualController = new AbortController();
+        process.once("SIGINT", () => {
+          manualController.abort();
+        });
+
+        const signals: AbortSignal[] = [manualController.signal];
+        if (durationSeconds > 0) {
+          signals.push(AbortSignal.timeout(durationSeconds * 1000));
+        }
+
+        const signal =
+          signals.length === 1
+            ? signals[0]
+            : typeof AbortSignal.any === "function"
+            ? AbortSignal.any(signals)
+            : (() => {
+                const controller = new AbortController();
+                signals.forEach((sig) =>
+                  sig.addEventListener(
+                    "abort",
+                    () => controller.abort(sig.reason),
+                    { once: true }
+                  )
+                );
+                return controller.signal;
+              })();
+
+        const spinner = options.json
+          ? null
+          : ora("Écoute des événements du domaine...").start();
+
+        const events: DomainEvent[] = [];
+
+        const unsubscribe = db.subscribe(
+          (event) => {
+            events.push(event);
+            if (options.json) {
+              console.log(JSON.stringify(event));
+              return;
+            }
+            if (spinner) {
+              spinner.stop();
+            }
+            console.log(formatEventLine(event));
+            if (spinner) {
+              spinner.start();
+            }
+          },
+          {
+            signal,
+            replay
+          }
+        );
+
+        if (spinner) {
+          spinner.start();
+        }
+
+        await new Promise<void>((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              resolve();
+            },
+            { once: true }
+          );
+        });
+
+        unsubscribe();
+
+        if (spinner) {
+          spinner.stop();
+        }
+
+        if (!options.json) {
+          if (manualController.signal.aborted) {
+            console.log(chalk.gray("Arrêt manuel (Ctrl+C)."));
+          } else if (durationSeconds > 0) {
+            console.log(
+              chalk.gray(
+                `Arrêt automatique après ${durationSeconds} seconde(s).`
+              )
+            );
+          }
+          console.log(
+            chalk.gray(`Total événements reçus: ${events.length}`)
+          );
+        }
+
+        await delay(50);
+      }
+    )
   );
 
 program

@@ -20,6 +20,48 @@ import {
 } from "./services/analyticsService";
 import { buildInvoiceDetail } from "./services/invoiceService";
 
+export type DomainEntityKind =
+  | "client"
+  | "product"
+  | "invoice"
+  | "invoice-line"
+  | "snapshot"
+  | "analytics";
+
+export type DomainEventAction =
+  | "created"
+  | "updated"
+  | "deleted"
+  | "status-changed"
+  | "line-added"
+  | "line-updated"
+  | "line-removed"
+  | "snapshot-imported"
+  | "analytics-generated";
+
+export interface DomainEvent<T = unknown> {
+  id: string;
+  entity: DomainEntityKind;
+  action: DomainEventAction;
+  timestamp: string;
+  scopeId?: string;
+  payload: T;
+  previous?: unknown;
+  context?: Record<string, unknown>;
+}
+
+export type DomainEventListener = (event: DomainEvent) => void;
+
+export interface AuditQuery {
+  entity?: DomainEntityKind;
+  action?: DomainEventAction;
+  scopeId?: string;
+  since?: string;
+  limit?: number;
+}
+
+const MAX_AUDIT_ENTRIES = 500;
+
 const languageSchema = z.enum(["fr", "en", "ar"]);
 const currencySchema = z.enum(["EUR", "USD", "TND"]);
 
@@ -153,15 +195,127 @@ const buildInvoiceCode = (issueDate: string, invoiceId: string): string => {
   return `FAC-${normalized}-${invoiceId.slice(0, 4).toUpperCase()}`;
 };
 
+const normaliseText = (value: string): string =>
+  value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
 export class InMemoryDatabase {
   private snapshot: DomainSnapshot;
+  private auditLog: DomainEvent[] = [];
+  private readonly listeners = new Set<DomainEventListener>();
 
-  constructor(initialSnapshot: DomainSnapshot = demoSnapshot) {
-    this.snapshot = cloneSnapshot(initialSnapshot);
+  private cloneEventValue<T>(value: T): T {
+    return structuredClone(value);
   }
 
-  reset(snapshot: DomainSnapshot): void {
+  private recordEvent<T>(
+    event: Omit<DomainEvent<T>, "id" | "timestamp"> &
+      Partial<Pick<DomainEvent<T>, "timestamp">>
+  ): void {
+    const entry: DomainEvent<T> = {
+      ...event,
+      id: randomUUID(),
+      timestamp: event.timestamp ?? new Date().toISOString(),
+      payload: this.cloneEventValue(event.payload),
+      previous:
+        event.previous === undefined
+          ? undefined
+          : this.cloneEventValue(event.previous),
+      context: event.context
+        ? this.cloneEventValue(event.context)
+        : undefined
+    };
+    if (event.scopeId) {
+      entry.scopeId = event.scopeId;
+    }
+
+    this.auditLog = [...this.auditLog, entry];
+    if (this.auditLog.length > MAX_AUDIT_ENTRIES) {
+      this.auditLog = this.auditLog.slice(-MAX_AUDIT_ENTRIES);
+    }
+
+    for (const listener of this.listeners) {
+      const cloned = this.cloneEventValue(entry) as DomainEvent;
+      queueMicrotask(() => listener(cloned));
+    }
+  }
+
+  constructor(initialSnapshot: DomainSnapshot = demoSnapshot) {
+    this.reset(initialSnapshot, "initialisation");
+  }
+
+  subscribe(
+    listener: DomainEventListener,
+    options?: { signal?: AbortSignal; replay?: number }
+  ): () => void {
+    const unsubscribe = () => {
+      this.listeners.delete(listener);
+    };
+
+    if (options?.signal?.aborted) {
+      return unsubscribe;
+    }
+
+    this.listeners.add(listener);
+
+    if (options?.signal) {
+      options.signal.addEventListener("abort", unsubscribe, { once: true });
+    }
+
+    if (options?.replay && options.replay > 0) {
+      const history = this.listAuditLog({ limit: options.replay }).reverse();
+      for (const event of history) {
+        queueMicrotask(() => listener(this.cloneEventValue(event)));
+      }
+    }
+
+    return unsubscribe;
+  }
+
+  listAuditLog(query: AuditQuery = {}): DomainEvent[] {
+    const { entity, action, scopeId, since, limit = 50 } = query;
+    let sinceDate: Date | null = null;
+
+    if (since) {
+      const candidate = new Date(since);
+      if (Number.isNaN(candidate.getTime())) {
+        throw new Error("Filtre since invalide pour l'audit.");
+      }
+      sinceDate = candidate;
+    }
+
+    return this.auditLog
+      .filter((event) => {
+        if (entity && event.entity !== entity) {
+          return false;
+        }
+        if (action && event.action !== action) {
+          return false;
+        }
+        if (scopeId && event.scopeId !== scopeId) {
+          return false;
+        }
+        if (sinceDate && new Date(event.timestamp) < sinceDate) {
+          return false;
+        }
+        return true;
+      })
+      .slice(-limit)
+      .reverse()
+      .map((event) => this.cloneEventValue(event));
+  }
+
+  reset(snapshot: DomainSnapshot, reason = "reset"): void {
     this.snapshot = cloneSnapshot(snapshot);
+    this.auditLog = [];
+    this.recordEvent({
+      entity: "snapshot",
+      action: "snapshot-imported",
+      payload: this.getSnapshot(),
+      context: { reason }
+    });
   }
 
   getSnapshot(): DomainSnapshot {
@@ -176,7 +330,14 @@ export class InMemoryDatabase {
     if (Number.isNaN(normalized.getTime())) {
       throw new Error("Date de référence invalide pour l'analyse.");
     }
-    return buildAnalyticsSummary(this.snapshot, normalized);
+    const summary = buildAnalyticsSummary(this.snapshot, normalized);
+    this.recordEvent({
+      entity: "analytics",
+      action: "analytics-generated",
+      payload: summary,
+      context: { referenceDate: normalized.toISOString() }
+    });
+    return summary;
   }
 
   listClients(): Client[] {
@@ -187,12 +348,54 @@ export class InMemoryDatabase {
     return this.listClients().find((client) => client.id === id);
   }
 
+  searchClients(term: string): Client[] {
+    const normalized = normaliseText(term.trim());
+    if (!normalized) {
+      return this.listClients();
+    }
+
+    return this.listClients().filter((client) => {
+      const haystack = [
+        client.code,
+        client.companyName,
+        client.contact.fullName,
+        client.contact.email,
+        client.contact.phone ?? "",
+        client.billingAddress.city,
+        client.billingAddress.country
+      ];
+
+      return haystack.some((value) =>
+        normaliseText(String(value)).includes(normalized)
+      );
+    });
+  }
+
   listProducts(): Product[] {
     return this.getSnapshot().products;
   }
 
   getProduct(id: string): Product | undefined {
     return this.listProducts().find((product) => product.id === id);
+  }
+
+  searchProducts(term: string): Product[] {
+    const normalized = normaliseText(term.trim());
+    if (!normalized) {
+      return this.listProducts();
+    }
+
+    return this.listProducts().filter((product) => {
+      const haystack = [
+        product.sku,
+        product.name,
+        product.currency,
+        product.isActive ? "actif" : "inactif"
+      ];
+      return haystack.some((value) =>
+        normaliseText(String(value)).includes(normalized)
+      );
+    });
   }
 
   listTaxRates(): TaxRate[] {
@@ -211,6 +414,47 @@ export class InMemoryDatabase {
   getInvoiceDetail(id: string): InvoiceDetail | undefined {
     const invoice = this.snapshot.invoices.find((item) => item.id === id);
     return invoice ? buildInvoiceDetail(invoice, this.snapshot) : undefined;
+  }
+
+  searchInvoices(term: string): InvoiceDetail[] {
+    const normalized = normaliseText(term.trim());
+    const source = normalized
+      ? this.snapshot.invoices.filter((invoice) => {
+          const client = this.snapshot.clients.find(
+            (item) => item.id === invoice.clientId
+          );
+          const productMatches = invoice.lineItems.some((line) => {
+            const product = this.snapshot.products.find(
+              (item) => item.id === line.productId
+            );
+            return product
+              ? normaliseText(product.name).includes(normalized) ||
+                  normaliseText(product.sku).includes(normalized)
+              : false;
+          });
+
+          const fields = [
+            invoice.code,
+            invoice.id,
+            invoice.status,
+            invoice.paymentStatus,
+            invoice.currency,
+            invoice.notes ?? "",
+            client?.companyName ?? "",
+            client?.contact.fullName ?? "",
+            client?.code ?? ""
+          ];
+
+          return (
+            productMatches ||
+            fields.some((value) =>
+              normaliseText(String(value)).includes(normalized)
+            )
+          );
+        })
+      : this.snapshot.invoices;
+
+    return source.map((invoice) => buildInvoiceDetail(invoice, this.snapshot));
   }
 
   createClient(input: ClientInput): Client {
@@ -237,7 +481,15 @@ export class InMemoryDatabase {
     };
 
     this.snapshot.clients = [client, ...this.snapshot.clients];
-    return cloneClientEntity(client);
+    const created = cloneClientEntity(client);
+    this.recordEvent({
+      entity: "client",
+      action: "created",
+      payload: created,
+      scopeId: created.id,
+      context: { code: created.code }
+    });
+    return created;
   }
 
   updateClient(id: string, changes: ClientUpdateInput): Client {
@@ -250,6 +502,7 @@ export class InMemoryDatabase {
     if (!client) {
       throw new Error(`Client ${id} introuvable.`);
     }
+    const previousState = cloneClientEntity(client);
 
     if (
       updates.code &&
@@ -290,7 +543,16 @@ export class InMemoryDatabase {
     }
 
     client.updatedAt = new Date().toISOString();
-    return cloneClientEntity(client);
+    const updated = cloneClientEntity(client);
+    this.recordEvent({
+      entity: "client",
+      action: "updated",
+      payload: updated,
+      previous: previousState,
+      scopeId: updated.id,
+      context: { code: updated.code }
+    });
+    return updated;
   }
 
   deleteClient(id: string): void {
@@ -311,6 +573,14 @@ export class InMemoryDatabase {
     this.snapshot.clients = this.snapshot.clients.filter(
       (item) => item.id !== id
     );
+    const removed = cloneClientEntity(client);
+    this.recordEvent({
+      entity: "client",
+      action: "deleted",
+      payload: removed,
+      scopeId: removed.id,
+      context: { code: removed.code }
+    });
   }
 
   createProduct(input: ProductInput): Product {
@@ -337,7 +607,15 @@ export class InMemoryDatabase {
     };
 
     this.snapshot.products = [product, ...this.snapshot.products];
-    return { ...product };
+    const created = { ...product };
+    this.recordEvent({
+      entity: "product",
+      action: "created",
+      payload: created,
+      scopeId: created.id,
+      context: { sku: created.sku }
+    });
+    return created;
   }
 
   updateProduct(id: string, changes: ProductUpdateInput): Product {
@@ -350,6 +628,7 @@ export class InMemoryDatabase {
     if (!product) {
       throw new Error(`Produit ${id} introuvable.`);
     }
+    const previousState = { ...product };
 
     if (
       updates.sku &&
@@ -380,7 +659,16 @@ export class InMemoryDatabase {
     }
 
     product.updatedAt = new Date().toISOString();
-    return { ...product };
+    const updated = { ...product };
+    this.recordEvent({
+      entity: "product",
+      action: "updated",
+      payload: updated,
+      previous: previousState,
+      scopeId: updated.id,
+      context: { sku: updated.sku }
+    });
+    return updated;
   }
 
   deleteProduct(id: string): void {
@@ -401,6 +689,14 @@ export class InMemoryDatabase {
     this.snapshot.products = this.snapshot.products.filter(
       (item) => item.id !== id
     );
+    const removed = { ...product };
+    this.recordEvent({
+      entity: "product",
+      action: "deleted",
+      payload: removed,
+      scopeId: removed.id,
+      context: { sku: removed.sku }
+    });
   }
 
   createInvoice(input: InvoiceInput): InvoiceDetail {
@@ -443,7 +739,15 @@ export class InMemoryDatabase {
     };
 
     this.snapshot.invoices = [invoice, ...this.snapshot.invoices];
-    return buildInvoiceDetail(invoice, this.snapshot);
+    const detail = buildInvoiceDetail(invoice, this.snapshot);
+    this.recordEvent({
+      entity: "invoice",
+      action: "created",
+      payload: detail,
+      scopeId: detail.id,
+      context: { clientId: detail.client.id, currency: detail.currency }
+    });
+    return detail;
   }
 
   updateInvoice(id: string, changes: InvoiceUpdateInput): InvoiceDetail {
@@ -453,6 +757,10 @@ export class InMemoryDatabase {
     }
 
     const invoice = this.ensureInvoice(id);
+    const previousDetail = buildInvoiceDetail(
+      structuredClone(invoice),
+      this.snapshot
+    );
 
     if (updates.clientId) {
       this.ensureClient(updates.clientId);
@@ -479,7 +787,19 @@ export class InMemoryDatabase {
     }
 
     invoice.updatedAt = new Date().toISOString();
-    return buildInvoiceDetail(invoice, this.snapshot);
+    const detail = buildInvoiceDetail(invoice, this.snapshot);
+    this.recordEvent({
+      entity: "invoice",
+      action: "updated",
+      payload: detail,
+      previous: previousDetail,
+      scopeId: detail.id,
+      context: {
+        status: detail.status,
+        paymentStatus: detail.paymentStatus
+      }
+    });
+    return detail;
   }
 
   deleteInvoice(id: string): void {
@@ -487,9 +807,17 @@ export class InMemoryDatabase {
     if (!invoice) {
       throw new Error(`Facture ${id} introuvable.`);
     }
+    const detail = buildInvoiceDetail(invoice, this.snapshot);
     this.snapshot.invoices = this.snapshot.invoices.filter(
       (item) => item.id !== id
     );
+    this.recordEvent({
+      entity: "invoice",
+      action: "deleted",
+      payload: detail,
+      scopeId: detail.id,
+      context: { clientId: detail.client.id }
+    });
   }
 
   addInvoiceLine(invoiceId: string, input: InvoiceLineInput): InvoiceDetail {
@@ -500,8 +828,14 @@ export class InMemoryDatabase {
       this.ensureTaxRate(payload.taxRateId);
     }
 
+    const beforeDetail = buildInvoiceDetail(
+      structuredClone(invoice),
+      this.snapshot
+    );
+    const lineId = randomUUID();
+
     invoice.lineItems.push({
-      id: randomUUID(),
+      id: lineId,
       productId: payload.productId,
       quantity: payload.quantity,
       unitPrice: payload.unitPrice,
@@ -511,7 +845,30 @@ export class InMemoryDatabase {
     });
 
     invoice.updatedAt = new Date().toISOString();
-    return buildInvoiceDetail(invoice, this.snapshot);
+    const detail = buildInvoiceDetail(invoice, this.snapshot);
+    const addedLine =
+      detail.lines.find((line) => line.id === lineId) ?? undefined;
+
+    if (addedLine) {
+      this.recordEvent({
+        entity: "invoice-line",
+        action: "line-added",
+        payload: addedLine,
+        scopeId: addedLine.id,
+        context: { invoiceId }
+      });
+    }
+
+    this.recordEvent({
+      entity: "invoice",
+      action: "line-added",
+      payload: detail,
+      previous: beforeDetail,
+      scopeId: detail.id,
+      context: { lineId }
+    });
+
+    return detail;
   }
 
   updateInvoiceLine(
@@ -525,7 +882,12 @@ export class InMemoryDatabase {
     }
 
     const invoice = this.ensureInvoice(invoiceId);
+    const beforeDetail = buildInvoiceDetail(
+      structuredClone(invoice),
+      this.snapshot
+    );
     const line = this.ensureInvoiceLine(invoice, lineId);
+    const previousLine = { ...line };
 
     if (updates.productId) {
       this.ensureProduct(updates.productId);
@@ -553,7 +915,31 @@ export class InMemoryDatabase {
     }
 
     invoice.updatedAt = new Date().toISOString();
-    return buildInvoiceDetail(invoice, this.snapshot);
+    const detail = buildInvoiceDetail(invoice, this.snapshot);
+    const updatedLine =
+      detail.lines.find((item) => item.id === lineId) ?? undefined;
+
+    if (updatedLine) {
+      this.recordEvent({
+        entity: "invoice-line",
+        action: "line-updated",
+        payload: updatedLine,
+        previous: previousLine,
+        scopeId: updatedLine.id,
+        context: { invoiceId }
+      });
+    }
+
+    this.recordEvent({
+      entity: "invoice",
+      action: "line-updated",
+      payload: detail,
+      previous: beforeDetail,
+      scopeId: detail.id,
+      context: { lineId }
+    });
+
+    return detail;
   }
 
   removeInvoiceLine(invoiceId: string, lineId: string): InvoiceDetail {
@@ -564,14 +950,47 @@ export class InMemoryDatabase {
       );
     }
 
-    const exists = invoice.lineItems.some((line) => line.id === lineId);
-    if (!exists) {
-      throw new Error(`Ligne ${lineId} introuvable pour la facture ${invoiceId}.`);
+    const beforeDetail = buildInvoiceDetail(
+      structuredClone(invoice),
+      this.snapshot
+    );
+    const removedLine = beforeDetail.lines.find((line) => line.id === lineId);
+
+    const line = this.ensureInvoiceLine(invoice, lineId);
+
+    invoice.lineItems = invoice.lineItems.filter((item) => item.id !== lineId);
+    invoice.updatedAt = new Date().toISOString();
+    const detail = buildInvoiceDetail(invoice, this.snapshot);
+
+    if (removedLine) {
+      this.recordEvent({
+        entity: "invoice-line",
+        action: "line-removed",
+        payload: removedLine,
+        previous: removedLine,
+        scopeId: removedLine.id,
+        context: { invoiceId }
+      });
+    } else {
+      this.recordEvent({
+        entity: "invoice-line",
+        action: "line-removed",
+        payload: { ...line },
+        scopeId: line.id,
+        context: { invoiceId }
+      });
     }
 
-    invoice.lineItems = invoice.lineItems.filter((line) => line.id !== lineId);
-    invoice.updatedAt = new Date().toISOString();
-    return buildInvoiceDetail(invoice, this.snapshot);
+    this.recordEvent({
+      entity: "invoice",
+      action: "line-removed",
+      payload: detail,
+      previous: beforeDetail,
+      scopeId: detail.id,
+      context: { lineId }
+    });
+
+    return detail;
   }
 
   updateInvoiceStatus(
@@ -580,10 +999,26 @@ export class InMemoryDatabase {
     paymentStatus?: PaymentStatus
   ): InvoiceDetail {
     const invoice = this.ensureInvoice(id);
+    const previousDetail = buildInvoiceDetail(
+      structuredClone(invoice),
+      this.snapshot
+    );
     invoice.status = status;
     invoice.paymentStatus = paymentStatus ?? invoice.paymentStatus;
     invoice.updatedAt = new Date().toISOString();
-    return buildInvoiceDetail(invoice, this.snapshot);
+    const detail = buildInvoiceDetail(invoice, this.snapshot);
+    this.recordEvent({
+      entity: "invoice",
+      action: "status-changed",
+      payload: detail,
+      previous: previousDetail,
+      scopeId: detail.id,
+      context: {
+        status: detail.status,
+        paymentStatus: detail.paymentStatus
+      }
+    });
+    return detail;
   }
 
   seedClient(client: Client) {

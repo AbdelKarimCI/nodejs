@@ -1,4 +1,12 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ChangeEvent,
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from "react";
 
 import {
   AnalyticsSummary,
@@ -6,6 +14,9 @@ import {
   ClientInput,
   ClientUpdateInput,
   CurrencyCode,
+  DomainEntityKind,
+  DomainEvent,
+  DomainEventAction,
   InvoiceDetail,
   InvoiceInput,
   InvoiceLineInput,
@@ -23,8 +34,130 @@ import {
   demoSnapshot
 } from "@billing/domain";
 
-type TabKey = "dashboard" | "clients" | "products" | "invoices";
+type TabKey =
+  | "dashboard"
+  | "clients"
+  | "products"
+  | "invoices"
+  | "audit"
+  | "events";
 type DataSourceMode = "api" | "desktop";
+
+type AuditQueryInput = {
+  entity?: DomainEntityKind;
+  action?: DomainEventAction;
+  scopeId?: string;
+  since?: string;
+  limit?: number;
+};
+
+type EventSubscriptionFilters = {
+  entity?: DomainEntityKind;
+  action?: DomainEventAction;
+  scopeId?: string;
+  replay?: number;
+};
+
+interface BillingUtilities {
+  searchClients(term: string, limit?: number): Promise<Client[]>;
+  searchProducts(term: string, limit?: number): Promise<Product[]>;
+  searchInvoices(term: string, limit?: number): Promise<InvoiceDetail[]>;
+  listAuditLog(query: AuditQueryInput): Promise<DomainEvent[]>;
+  subscribeToEvents?: (
+    filters: EventSubscriptionFilters,
+    handler: (event: DomainEvent) => void
+  ) => Promise<() => void>;
+}
+
+const domainEntityOptions: DomainEntityKind[] = [
+  "client",
+  "product",
+  "invoice",
+  "invoice-line",
+  "snapshot",
+  "analytics"
+];
+
+const domainActionOptions: DomainEventAction[] = [
+  "created",
+  "updated",
+  "deleted",
+  "status-changed",
+  "line-added",
+  "line-updated",
+  "line-removed",
+  "snapshot-imported",
+  "analytics-generated"
+];
+
+const domainEntityLabels: Record<DomainEntityKind, string> = {
+  client: "Client",
+  product: "Produit",
+  invoice: "Facture",
+  "invoice-line": "Ligne de facture",
+  snapshot: "Snapshot",
+  analytics: "Analytique"
+};
+
+const eventTimeFormatter = new Intl.DateTimeFormat("fr-FR", {
+  dateStyle: "short",
+  timeStyle: "medium"
+});
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+
+const describeDomainEvent = (event: DomainEvent): string => {
+  const payload = asRecord(event.payload);
+  const context = asRecord(event.context);
+  switch (event.entity) {
+    case "client": {
+      const company = typeof payload?.companyName === "string" ? payload.companyName : "";
+      const code = typeof payload?.code === "string" ? payload.code : "";
+      return [company, code && `(${code})`].filter(Boolean).join(" ");
+    }
+    case "product": {
+      const name = typeof payload?.name === "string" ? payload.name : "";
+      const sku = typeof payload?.sku === "string" ? payload.sku : "";
+      return [name, sku && `(${sku})`].filter(Boolean).join(" ");
+    }
+    case "invoice": {
+      const code = typeof payload?.code === "string" ? payload.code : "";
+      const status = typeof payload?.status === "string" ? payload.status : "";
+      const payment =
+        typeof payload?.paymentStatus === "string" ? payload.paymentStatus : "";
+      return [code, status && `${status}/${payment}`].filter(Boolean).join(" ");
+    }
+    case "invoice-line": {
+      const product = asRecord(payload?.product);
+      const productName =
+        typeof product?.name === "string"
+          ? product.name
+          : typeof payload?.productId === "string"
+          ? payload.productId
+          : "Ligne";
+      const quantity =
+        typeof payload?.quantity === "number" ? payload.quantity : undefined;
+      return quantity ? `${productName} x${quantity}` : productName;
+    }
+    case "snapshot": {
+      const reason = context?.reason;
+      return typeof reason === "string" ? reason : "Jeu de données importé";
+    }
+    case "analytics": {
+      const reference =
+        typeof context?.referenceDate === "string"
+          ? (context.referenceDate as string)
+          : "";
+      return reference ? `Référence ${reference}` : "Calcul analytique";
+    }
+    default:
+      return "";
+  }
+};
+
+const formatEventTimestamp = (iso: string): string =>
+  eventTimeFormatter.format(new Date(iso));
 
 interface BillingDataSource {
   listClients(): Promise<Client[]>;
@@ -48,6 +181,14 @@ interface BillingDataSource {
     input: InvoiceLineUpdateInput
   ): Promise<InvoiceDetail>;
   removeInvoiceLine(id: string, lineId: string): Promise<InvoiceDetail>;
+  searchClients(term: string, limit?: number): Promise<Client[]>;
+  searchProducts(term: string, limit?: number): Promise<Product[]>;
+  searchInvoices(term: string, limit?: number): Promise<InvoiceDetail[]>;
+  listAuditLog(query: AuditQueryInput): Promise<DomainEvent[]>;
+  subscribeToEvents?(
+    filters: EventSubscriptionFilters,
+    handler: (event: DomainEvent) => void
+  ): Promise<() => void>;
 }
 
 interface BillingActions {
@@ -140,6 +281,20 @@ const createApiDataSource = (baseUrl: string): BillingDataSource => {
     return (await response.json()) as T;
   };
 
+  const buildQueryString = (
+    params: Record<string, string | number | undefined>
+  ) => {
+    const search = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value === undefined || value === "") {
+        return;
+      }
+      search.set(key, String(value));
+    });
+    const query = search.toString();
+    return query ? `?${query}` : "";
+  };
+
   return {
     listClients: () => request<Client[]>("/clients"),
     createClient: (input) =>
@@ -171,7 +326,9 @@ const createApiDataSource = (baseUrl: string): BillingDataSource => {
     listInvoices: () => request<InvoiceDetail[]>("/invoices"),
     getAnalyticsSummary: (asOf) =>
       request<AnalyticsSummary>(
-        `/analytics/summary${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`
+        `/analytics/summary${
+          asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""
+        }`
       ),
     createInvoice: (input) =>
       request<InvoiceDetail>("/invoices", {
@@ -198,7 +355,55 @@ const createApiDataSource = (baseUrl: string): BillingDataSource => {
     removeInvoiceLine: (id, lineId) =>
       request<InvoiceDetail>(`/invoices/${id}/lines/${lineId}`, {
         method: "DELETE"
-      })
+      }),
+    searchClients: (term, limit = 50) =>
+      request<Client[]>(
+        `/clients/search${buildQueryString({ q: term.trim(), limit })}`
+      ),
+    searchProducts: (term, limit = 50) =>
+      request<Product[]>(
+        `/products/search${buildQueryString({ q: term.trim(), limit })}`
+      ),
+    searchInvoices: (term, limit = 50) =>
+      request<InvoiceDetail[]>(
+        `/invoices/search${buildQueryString({ q: term.trim(), limit })}`
+      ),
+    listAuditLog: (query) =>
+      request<DomainEvent[]>(
+        `/audit${buildQueryString({
+          entity: query.entity,
+          action: query.action,
+          scopeId: query.scopeId,
+          since: query.since,
+          limit: query.limit ?? 50
+        })}`
+      ),
+    subscribeToEvents: async (filters, handler) => {
+      const params = buildQueryString({
+        entity: filters.entity,
+        action: filters.action,
+        scopeId: filters.scopeId,
+        replay: filters.replay ?? 0
+      });
+      const source = new EventSource(`${baseUrl}/events/stream${params}`);
+      source.onmessage = (event: MessageEvent<string>) => {
+        try {
+          const payload = JSON.parse(event.data) as DomainEvent;
+          handler(payload);
+        } catch (error) {
+          // eslint-disable-next-line no-console
+          console.warn("Impossible de décoder l'événement SSE", error);
+        }
+      };
+      source.onerror = () => {
+        source.close();
+      };
+      return () => {
+        source.onmessage = null;
+        source.onerror = null;
+        source.close();
+      };
+    }
   };
 };
 
@@ -222,7 +427,27 @@ const createDesktopDataSource = (
   addInvoiceLine: (id, input) => api.addInvoiceLine(id, input),
   updateInvoiceLine: (id, lineId, input) =>
     api.updateInvoiceLine(id, lineId, input),
-  removeInvoiceLine: (id, lineId) => api.removeInvoiceLine(id, lineId)
+  removeInvoiceLine: (id, lineId) => api.removeInvoiceLine(id, lineId),
+  searchClients: (term, limit = 50) => api.searchClients(term, limit),
+  searchProducts: (term, limit = 50) => api.searchProducts(term, limit),
+  searchInvoices: (term, limit = 50) => api.searchInvoices(term, limit),
+  listAuditLog: (query) => api.auditLog(query),
+  subscribeToEvents: async (filters, handler) => {
+    if (!api.subscribeEvents) {
+      throw new Error("Flux temps réel indisponible dans le shell desktop.");
+    }
+    const subscription = api.subscribeEvents(filters, handler);
+    if (subscription.ready && typeof subscription.ready.then === "function") {
+      try {
+        await subscription.ready;
+      } catch {
+        // ignore initialisation errors
+      }
+    }
+    return () => {
+      subscription.unsubscribe();
+    };
+  }
 });
 
 const useBillingData = () => {
@@ -340,6 +565,28 @@ const useBillingData = () => {
     [mutate]
   );
 
+  const utilities = useMemo<BillingUtilities>(() => {
+    const base: BillingUtilities = {
+      searchClients: (term, limit) =>
+        dataSource.searchClients(term, limit),
+      searchProducts: (term, limit) =>
+        dataSource.searchProducts(term, limit),
+      searchInvoices: (term, limit) =>
+        dataSource.searchInvoices(term, limit),
+      listAuditLog: (query) => dataSource.listAuditLog(query)
+    };
+
+    if (dataSource.subscribeToEvents) {
+      return {
+        ...base,
+        subscribeToEvents: (filters, handler) =>
+          dataSource.subscribeToEvents!(filters, handler)
+      };
+    }
+
+    return base;
+  }, [dataSource]);
+
   return {
     clients,
     products,
@@ -349,7 +596,8 @@ const useBillingData = () => {
     loading,
     error,
     source,
-    actions
+    actions,
+    utilities
   };
 };
 
@@ -1827,7 +2075,8 @@ export default function App() {
     loading,
     error,
     source,
-    actions
+    actions,
+    utilities
   } = useBillingData();
   const [activeTab, setActiveTab] = useState<TabKey>("dashboard");
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
@@ -1875,7 +2124,9 @@ export default function App() {
       </header>
 
       <nav className="app-nav">
-        {(["dashboard", "clients", "products", "invoices"] as TabKey[]).map(
+        {(
+          ["dashboard", "clients", "products", "invoices", "audit", "events"] as TabKey[]
+        ).map(
           (tab) => (
             <button
               key={tab}
@@ -1943,10 +2194,411 @@ export default function App() {
             }}
           />
         )}
+
+        {activeTab === "audit" && (
+          <AuditSection utilities={utilities} />
+        )}
+
+        {activeTab === "events" && (
+          <EventsSection
+            utilities={utilities}
+            mode={source}
+          />
+        )}
       </main>
     </div>
   );
 }
+
+interface AuditSectionProps {
+  utilities: BillingUtilities;
+}
+
+const AuditSection = ({ utilities }: AuditSectionProps) => {
+  const [entity, setEntity] = useState<"" | DomainEntityKind>("");
+  const [action, setAction] = useState<"" | DomainEventAction>("");
+  const [scopeId, setScopeId] = useState("");
+  const [since, setSince] = useState("");
+  const [limit, setLimit] = useState(20);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [events, setEvents] = useState<DomainEvent[]>([]);
+
+  const loadAudit = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await utilities.listAuditLog({
+        entity: entity || undefined,
+        action: action || undefined,
+        scopeId: scopeId.trim() || undefined,
+        since: since || undefined,
+        limit
+      });
+      setEvents(result);
+      setError(null);
+    } catch (err) {
+      setError(toErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [utilities, entity, action, scopeId, since, limit]);
+
+  useEffect(() => {
+    loadAudit().catch(() => undefined);
+  }, [loadAudit]);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    loadAudit().catch(() => undefined);
+  };
+
+  const handleLimitChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const parsed = Number.parseInt(event.target.value, 10);
+    if (Number.isNaN(parsed)) {
+      setLimit(20);
+      return;
+    }
+    setLimit(Math.min(Math.max(parsed, 1), 200));
+  };
+
+  return (
+    <section className="section">
+      <div className="section-header">
+        <h2>Audit du domaine</h2>
+        <p className="section-subtitle">
+          Filtrez et consultez les événements majeurs de la facturation.
+        </p>
+      </div>
+
+      <form className="audit-filters" onSubmit={handleSubmit}>
+        <label>
+          Entité
+          <select
+            value={entity}
+            onChange={(event) =>
+              setEntity(event.target.value as "" | DomainEntityKind)
+            }
+          >
+            <option value="">Toutes</option>
+            {domainEntityOptions.map((option) => (
+              <option key={option} value={option}>
+                {domainEntityLabels[option]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Action
+          <select
+            value={action}
+            onChange={(event) =>
+              setAction(event.target.value as "" | DomainEventAction)
+            }
+          >
+            <option value="">Toutes</option>
+            {domainActionOptions.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Identifiant
+          <input
+            type="text"
+            value={scopeId}
+            placeholder="client-001, inv-002..."
+            onChange={(event) => setScopeId(event.target.value)}
+          />
+        </label>
+        <label>
+          Depuis
+          <input
+            type="date"
+            value={since}
+            onChange={(event) => setSince(event.target.value)}
+          />
+        </label>
+        <label>
+          Limite
+          <input
+            type="number"
+            min={1}
+            max={200}
+            value={limit}
+            onChange={handleLimitChange}
+          />
+        </label>
+        <button type="submit" className="btn">
+          Actualiser
+        </button>
+      </form>
+
+      {error && <div className="app-status error">{error}</div>}
+
+      {loading ? (
+        <div className="app-status">
+          <span className="loader" />
+          Chargement des événements...
+        </div>
+      ) : (
+        <div className="audit-results">
+          {events.length === 0 ? (
+            <p className="muted">
+              Aucun événement ne correspond aux filtres sélectionnés.
+            </p>
+          ) : (
+            <ul className="event-list">
+              {events.map((event) => (
+                <li key={`${event.id}-${event.timestamp}`} className="event-item">
+                  <div className="event-header">
+                    <span className="event-timestamp">
+                      {formatEventTimestamp(event.timestamp)}
+                    </span>
+                    <span className="event-entity">
+                      {domainEntityLabels[event.entity]}
+                    </span>
+                    <span className="event-action">{event.action}</span>
+                    {event.scopeId && (
+                      <span className="event-scope">#{event.scopeId}</span>
+                    )}
+                  </div>
+                  <p className="event-summary">
+                    {describeDomainEvent(event) || "Pas de détail disponible."}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};
+
+interface EventsSectionProps {
+  utilities: BillingUtilities;
+  mode: "api" | "desktop" | "demo";
+}
+
+const EventsSection = ({ utilities, mode }: EventsSectionProps) => {
+  const [entity, setEntity] = useState<"" | DomainEntityKind>("");
+  const [action, setAction] = useState<"" | DomainEventAction>("");
+  const [scopeId, setScopeId] = useState("");
+  const [replay, setReplay] = useState(10);
+  const [events, setEvents] = useState<DomainEvent[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<
+    "idle" | "connecting" | "connected" | "error" | "unsupported"
+  >(utilities.subscribeToEvents ? "idle" : "unsupported");
+  const subscriptionRef = useRef<(() => void) | null>(null);
+
+  const stop = useCallback(() => {
+    subscriptionRef.current?.();
+    subscriptionRef.current = null;
+    setStatus(utilities.subscribeToEvents ? "idle" : "unsupported");
+  }, [utilities.subscribeToEvents]);
+
+  const start = useCallback(async () => {
+    if (!utilities.subscribeToEvents) {
+      setStatus("unsupported");
+      return;
+    }
+    subscriptionRef.current?.();
+    setEvents([]);
+    setError(null);
+    setStatus("connecting");
+    try {
+      const unsubscribe = await utilities.subscribeToEvents(
+        {
+          entity: entity || undefined,
+          action: action || undefined,
+          scopeId: scopeId.trim() || undefined,
+          replay
+        },
+        (event) => {
+          setEvents((previous) => {
+            const next = [event, ...previous];
+            const unique = next.filter(
+              (item, index, array) =>
+                array.findIndex((candidate) => candidate.id === item.id) === index
+            );
+            return unique.slice(0, 200);
+          });
+        }
+      );
+      subscriptionRef.current = unsubscribe;
+      setStatus("connected");
+    } catch (err) {
+      setStatus("error");
+      setError(toErrorMessage(err));
+    }
+  }, [utilities, entity, action, scopeId, replay]);
+
+  useEffect(
+    () => () => {
+      subscriptionRef.current?.();
+    },
+    []
+  );
+
+  const handleReplayChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const parsed = Number.parseInt(event.target.value, 10);
+    if (Number.isNaN(parsed)) {
+      setReplay(0);
+      return;
+    }
+    setReplay(Math.min(Math.max(parsed, 0), 200));
+  };
+
+  const statusLabel = (() => {
+    switch (status) {
+      case "idle":
+        return "Flux en attente de connexion.";
+      case "connecting":
+        return "Connexion en cours...";
+      case "connected":
+        return "Flux connecté.";
+      case "error":
+        return "Erreur lors de la connexion au flux.";
+      case "unsupported":
+      default:
+        return mode === "demo"
+          ? "Flux indisponible en mode démonstration."
+          : "Flux temps réel indisponible.";
+    }
+  })();
+
+  return (
+    <section className="section">
+      <div className="section-header">
+        <h2>Événements en temps réel</h2>
+        <p className="section-subtitle">
+          Source courante :{" "}
+          <strong>
+            {mode === "api"
+              ? "API"
+              : mode === "desktop"
+              ? "Desktop"
+              : "Dataset embarqué"}
+          </strong>
+        </p>
+      </div>
+
+      <form className="audit-filters" onSubmit={(event) => event.preventDefault()}>
+        <label>
+          Entité
+          <select
+            value={entity}
+            onChange={(event) =>
+              setEntity(event.target.value as "" | DomainEntityKind)
+            }
+          >
+            <option value="">Toutes</option>
+            {domainEntityOptions.map((option) => (
+              <option key={option} value={option}>
+                {domainEntityLabels[option]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Action
+          <select
+            value={action}
+            onChange={(event) =>
+              setAction(event.target.value as "" | DomainEventAction)
+            }
+          >
+            <option value="">Toutes</option>
+            {domainActionOptions.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Identifiant
+          <input
+            type="text"
+            value={scopeId}
+            placeholder="client-001, inv-002..."
+            onChange={(event) => setScopeId(event.target.value)}
+          />
+        </label>
+        <label>
+          Replay
+          <input
+            type="number"
+            min={0}
+            max={200}
+            value={replay}
+            onChange={handleReplayChange}
+          />
+        </label>
+        <div className="event-actions">
+          <button
+            type="button"
+            className="btn"
+            onClick={start}
+            disabled={
+              status === "connecting" ||
+              status === "connected" ||
+              status === "unsupported"
+            }
+          >
+            Démarrer
+          </button>
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={stop}
+            disabled={status !== "connecting" && status !== "connected"}
+          >
+            Arrêter
+          </button>
+        </div>
+      </form>
+
+      <div className={`event-status event-status-${status}`}>
+        {statusLabel}
+      </div>
+      {error && <div className="app-status error">{error}</div>}
+
+      <div className="audit-results">
+        {events.length === 0 ? (
+          <p className="muted">
+            Aucun événement reçu pour les filtres sélectionnés.
+          </p>
+        ) : (
+          <ul className="event-list">
+            {events.map((event) => (
+              <li key={`${event.id}-${event.timestamp}`} className="event-item">
+                <div className="event-header">
+                  <span className="event-timestamp">
+                    {formatEventTimestamp(event.timestamp)}
+                  </span>
+                  <span className="event-entity">
+                    {domainEntityLabels[event.entity]}
+                  </span>
+                  <span className="event-action">{event.action}</span>
+                  {event.scopeId && (
+                    <span className="event-scope">#{event.scopeId}</span>
+                  )}
+                </div>
+                <p className="event-summary">
+                  {describeDomainEvent(event) || "Pas de détail disponible."}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+};
 
 const labelForTab = (tab: TabKey) => {
   switch (tab) {
@@ -1958,6 +2610,10 @@ const labelForTab = (tab: TabKey) => {
       return "Produits";
     case "invoices":
       return "Factures";
+    case "audit":
+      return "Audit";
+    case "events":
+      return "Temps réel";
     default:
       return tab;
   }

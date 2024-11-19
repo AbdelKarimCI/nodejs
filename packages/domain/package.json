@@ -1,6 +1,6 @@
 {
   "name": "@billing/domain",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Mod\u00e8les de domaine et services facturation (Client, Produit, Facture, D\u00e9tail) partag\u00e9s par la suite Node.js.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
