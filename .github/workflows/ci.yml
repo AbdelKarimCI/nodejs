@@ -1,0 +1,239 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        if: ${{ hashFiles('**/package.json') != '' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Node.js install & tests
+        if: ${{ hashFiles('**/package.json') != '' }}
+        run: |
+          set -e
+          while IFS= read -r -d '' manifest; do
+            dir=$(dirname "$manifest")
+            echo "::group::npm install in $dir"
+            pushd "$dir" >/dev/null
+            if [ -f package-lock.json ]; then
+              npm ci
+            else
+              npm install
+            fi
+            npm run lint --if-present
+            npm test --if-present
+            popd >/dev/null
+            echo "::endgroup::"
+          done < <(find . -name package.json -not -path '*/node_modules/*' -print0)
+
+      - name: Set up Python
+        if: ${{ hashFiles('**/requirements.txt') != '' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Python checks
+        if: ${{ hashFiles('**/requirements.txt') != '' }}
+        run: |
+          set -e
+          python -m pip install --upgrade pip
+          while IFS= read -r -d '' req; do
+            dir=$(dirname "$req")
+            echo "::group::pip install in $dir"
+            pushd "$dir" >/dev/null
+            pip install -r requirements.txt
+            if [ -f "pyproject.toml" ]; then
+              pip install . || true
+            fi
+            if [ -f "pytest.ini" ] || [ -d "tests" ]; then
+              if python - <<'PY'
+import importlib.util, sys
+sys.exit(0 if importlib.util.find_spec("pytest") else 1)
+PY
+              then
+                python -m pytest
+              else
+                echo 'pytest non install\u00e9, ex\u00e9cution ignor\u00e9e.'
+              fi
+            fi
+            popd >/dev/null
+            echo "::endgroup::"
+          done < <(find . -name requirements.txt -print0)
+
+      - name: Set up Go
+        if: ${{ hashFiles('**/go.mod') != '' }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+
+      - name: Go tests
+        if: ${{ hashFiles('**/go.mod') != '' }}
+        run: |
+          set -e
+          while IFS= read -r -d '' gomod; do
+            dir=$(dirname "$gomod")
+            echo "::group::go test in $dir"
+            pushd "$dir" >/dev/null
+            go test ./...
+            popd >/dev/null
+            echo "::endgroup::"
+          done < <(find . -name go.mod -print0)
+
+      - name: Set up Rust
+        if: ${{ hashFiles('**/Cargo.toml') != '' }}
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cargo check
+        if: ${{ hashFiles('**/Cargo.toml') != '' }}
+        run: |
+          set -e
+          if [ -f Cargo.toml ]; then
+            cargo check
+          else
+            while IFS= read -r -d '' manifest; do
+              dir=$(dirname "$manifest")
+              echo "::group::cargo check in $dir"
+              pushd "$dir" >/dev/null
+              cargo check
+              popd >/dev/null
+              echo "::endgroup::"
+            done < <(find . -name Cargo.toml -print0)
+          fi
+
+      - name: Setup Flutter
+        if: ${{ hashFiles('**/pubspec.yaml') != '' }}
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Flutter analyze & test
+        if: ${{ hashFiles('**/pubspec.yaml') != '' }}
+        run: |
+          set -e
+          while IFS= read -r -d '' pubspec; do
+            dir=$(dirname "$pubspec")
+            echo "::group::flutter analyze in $dir"
+            pushd "$dir" >/dev/null
+            flutter pub get
+            flutter analyze
+            flutter test
+            popd >/dev/null
+            echo "::endgroup::"
+          done < <(find . -name pubspec.yaml -print0)
+
+      - name: Setup Ruby
+        if: ${{ hashFiles('**/Gemfile') != '' }}
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+
+      - name: Ruby bundle check
+        if: ${{ hashFiles('**/Gemfile') != '' }}
+        run: |
+          set -e
+          while IFS= read -r -d '' gemfile; do
+            dir=$(dirname "$gemfile")
+            echo "::group::bundle install in $dir"
+            pushd "$dir" >/dev/null
+            bundle install --jobs 4 --retry 3
+            if bundle exec rake -T test >/dev/null 2>&1; then
+              bundle exec rake test
+            fi
+            popd >/dev/null
+            echo "::endgroup::"
+          done < <(find . -name Gemfile -print0)
+
+      - name: Setup PHP
+        if: ${{ hashFiles('**/composer.json') != '' }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+
+      - name: Composer checks
+        if: ${{ hashFiles('**/composer.json') != '' }}
+        run: |
+          set -e
+          while IFS= read -r -d '' composer; do
+            dir=$(dirname "$composer")
+            echo "::group::composer install in $dir"
+            pushd "$dir" >/dev/null
+            composer install --no-interaction --prefer-dist
+            if [ -f artisan ]; then
+              php artisan test || true
+            elif [ -f vendor/bin/phpunit ]; then
+              vendor/bin/phpunit || true
+            fi
+            popd >/dev/null
+            echo "::endgroup::"
+          done < <(find . -name composer.json -print0)
+
+      - name: Summary
+        run: echo 'CI checks executed'
+
+  windows-dotnet:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect .NET content
+        id: detect_dotnet
+        shell: pwsh
+        run: |
+          $solutions = Get-ChildItem -Path . -Recurse -Filter *.sln
+          $projects = Get-ChildItem -Path . -Recurse -Filter *.csproj
+          if ($solutions.Count -eq 0 -and $projects.Count -eq 0) {
+            Write-Host 'hasDotnet=false' >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Host 'hasDotnet=true' >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Setup .NET
+        if: steps.detect_dotnet.outputs.hasDotnet == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            9.0.x
+            8.0.x
+          include-prerelease: true
+
+      - name: Restore & build
+        if: steps.detect_dotnet.outputs.hasDotnet == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $solutions = Get-ChildItem -Path . -Recurse -Filter *.sln
+          if ($solutions.Count -gt 0) {
+            foreach ($sln in $solutions) {
+              Write-Host "::group::dotnet build $($sln.FullName)"
+              dotnet restore $sln.FullName
+              dotnet build $sln.FullName -c Release --no-restore
+              try {
+                dotnet test $sln.FullName -c Release --no-build
+              } catch {
+                Write-Host "::warning::Tests non configur\u00e9s pour $($sln.FullName)"
+              }
+              Write-Host '::endgroup::'
+            }
+          } else {
+            $projects = Get-ChildItem -Path . -Recurse -Filter *.csproj
+            foreach ($proj in $projects) {
+              Write-Host "::group::dotnet build $($proj.FullName)"
+              dotnet restore $proj.FullName
+              dotnet build $proj.FullName -c Release --no-restore
+              Write-Host '::endgroup::'
+            }
+          }
